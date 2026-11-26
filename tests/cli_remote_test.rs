@@ -215,3 +215,36 @@ async fn every_claim_requires_a_project() {
     }
     stdout(&lt(&server, TOKEN, "planner", &["close", &id]));
 }
+
+fn create_task(server: &Server, title: &str) -> String {
+    let created = stdout(&lt(server, TOKEN, "planner", &["--json", "create", title]));
+    let task: serde_json::Value = serde_json::from_str(&created).unwrap();
+    task["id"].as_str().unwrap().to_owned()
+}
+
+fn assignee(server: &Server, id: &str) -> serde_json::Value {
+    let shown = stdout(&lt(server, TOKEN, "planner", &["--json", "show", id]));
+    serde_json::from_str::<serde_json::Value>(&shown).unwrap()["assignee"].clone()
+}
+
+#[tokio::test]
+async fn update_reassigns_and_releases_a_claimed_task() {
+    let server = start_server().await;
+    let id = create_task(&server, "Stalled work");
+    stdout(&lt(&server, TOKEN, "worker-a", &["claim", &id]));
+
+    stdout(&lt(
+        &server,
+        TOKEN,
+        "planner",
+        &["update", &id, "--assignee", "worker-c"],
+    ));
+    assert_eq!(assignee(&server, &id), "worker-c");
+
+    let release = ["update", &id, "--assignee", "", "--status", "pending"];
+    stdout(&lt(&server, TOKEN, "planner", &release));
+    assert!(assignee(&server, &id).is_null());
+    assert!(stdout(&lt(&server, TOKEN, "worker-b", &["ready"])).contains(&id));
+    assert!(stdout(&lt(&server, TOKEN, "worker-b", &["claim", &id])).contains("Claimed"));
+    assert_eq!(assignee(&server, &id), "worker-b");
+}

@@ -121,6 +121,7 @@ async fn handle_task_command(
             description,
             due,
             project,
+            assignee,
         } => {
             let updates = TaskUpdates {
                 status: status.as_deref(),
@@ -129,6 +130,7 @@ async fn handle_task_command(
                 description: description.as_deref(),
                 due_at: due.as_deref(),
                 project: project.as_deref(),
+                assignee: assignee.as_deref(),
                 ..Default::default()
             };
             context.db.update_task(&id, updates, context.actor).await?;

@@ -122,6 +122,9 @@ pub enum Command {
         /// Move the task to another project
         #[arg(long)]
         project: Option<String>,
+        /// Reassign the task; "" clears the assignee so the task can be claimed again
+        #[arg(long)]
+        assignee: Option<String>,
     },
 
     /// Close a task
