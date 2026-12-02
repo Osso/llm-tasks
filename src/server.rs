@@ -57,13 +57,32 @@ fn authorized_api(state: AppState) -> Router {
 }
 
 fn dashboard(state: AppState) -> Router {
-    api(state).route("/", get(dashboard_page))
+    api(state)
+        .route("/", get(dashboard_page))
+        .route("/favicon.svg", get(favicon_svg))
+        .route("/favicon.ico", get(favicon_ico))
 }
 
 async fn dashboard_page() -> Response {
     (
         [(CONTENT_TYPE, "text/html; charset=utf-8")],
         include_str!("../ui/index.html"),
+    )
+        .into_response()
+}
+
+async fn favicon_svg() -> Response {
+    (
+        [(CONTENT_TYPE, "image/svg+xml")],
+        include_str!("../ui/favicon.svg"),
+    )
+        .into_response()
+}
+
+async fn favicon_ico() -> Response {
+    (
+        [(CONTENT_TYPE, "image/x-icon")],
+        include_bytes!("../ui/favicon.ico").as_slice(),
     )
         .into_response()
 }

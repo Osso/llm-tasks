@@ -764,6 +764,24 @@ async fn dashboard_listener_serves_page_and_tokenless_api_over_the_shared_databa
     assert_eq!(page.headers()["content-type"], "text/html; charset=utf-8");
     assert!(page.text().await.unwrap().contains("<title>Tasks</title>"));
 
+    let icon = client
+        .get(format!("{ui}/favicon.svg"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(icon.status(), reqwest::StatusCode::OK);
+    assert_eq!(icon.headers()["content-type"], "image/svg+xml");
+    assert!(icon.text().await.unwrap().contains("<svg"));
+
+    let ico = client
+        .get(format!("{ui}/favicon.ico"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ico.status(), reqwest::StatusCode::OK);
+    assert_eq!(ico.headers()["content-type"], "image/x-icon");
+    assert!(ico.bytes().await.unwrap().starts_with(b"\x00\x00\x01\x00"));
+
     let created: Value = client
         .post(format!("{ui}/tasks"))
         .header("X-LT-Actor", "web")
