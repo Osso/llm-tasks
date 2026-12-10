@@ -60,6 +60,11 @@ impl HttpStore {
         decode_response(request.send().await?).await
     }
 
+    async fn fetch<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
+        self.send(Method::GET, path, None, None::<serde_json::Value>)
+            .await
+    }
+
     async fn send_empty(
         &self,
         method: Method,
@@ -191,13 +196,7 @@ impl TaskStore for HttpStore {
     }
 
     async fn get_task(&self, id: &str) -> Result<Task> {
-        self.send(
-            Method::GET,
-            &format!("tasks/{}", segment(id)),
-            None,
-            None::<serde_json::Value>,
-        )
-        .await
+        self.fetch(&format!("tasks/{}", segment(id))).await
     }
 
     async fn list_tasks(
@@ -321,13 +320,8 @@ impl TaskStore for HttpStore {
     }
 
     async fn get_dependencies(&self, task_id: &str) -> Result<Vec<Dependency>> {
-        self.send(
-            Method::GET,
-            &format!("tasks/{}/dependencies", segment(task_id)),
-            None,
-            None::<serde_json::Value>,
-        )
-        .await
+        self.fetch(&format!("tasks/{}/dependencies", segment(task_id)))
+            .await
     }
 
     async fn add_comment(&self, task_id: &str, actor: &str, content: &str) -> Result<Comment> {
@@ -341,23 +335,13 @@ impl TaskStore for HttpStore {
     }
 
     async fn get_comments(&self, task_id: &str) -> Result<Vec<Comment>> {
-        self.send(
-            Method::GET,
-            &format!("tasks/{}/comments", segment(task_id)),
-            None,
-            None::<serde_json::Value>,
-        )
-        .await
+        self.fetch(&format!("tasks/{}/comments", segment(task_id)))
+            .await
     }
 
     async fn get_events(&self, task_id: &str) -> Result<Vec<Event>> {
-        self.send(
-            Method::GET,
-            &format!("tasks/{}/events", segment(task_id)),
-            None,
-            None::<serde_json::Value>,
-        )
-        .await
+        self.fetch(&format!("tasks/{}/events", segment(task_id)))
+            .await
     }
 
     async fn add_attachment(
@@ -379,13 +363,8 @@ impl TaskStore for HttpStore {
     }
 
     async fn list_attachments(&self, task_id: &str) -> Result<Vec<Attachment>> {
-        self.send(
-            Method::GET,
-            &format!("tasks/{}/attachments", segment(task_id)),
-            None,
-            None::<serde_json::Value>,
-        )
-        .await
+        self.fetch(&format!("tasks/{}/attachments", segment(task_id)))
+            .await
     }
 
     /// Metadata comes from the task's attachment list; the route returns only bytes.
@@ -425,13 +404,8 @@ impl TaskStore for HttpStore {
     }
 
     async fn list_questions(&self, task_id: &str) -> Result<Vec<QuestionSet>> {
-        self.send(
-            Method::GET,
-            &format!("tasks/{}/questions", segment(task_id)),
-            None,
-            None::<serde_json::Value>,
-        )
-        .await
+        self.fetch(&format!("tasks/{}/questions", segment(task_id)))
+            .await
     }
 
     async fn answer_questions(&self, id: i64, answers: Answers, actor: &str) -> Result<()> {

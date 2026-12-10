@@ -30,18 +30,7 @@ async fn start_server() -> Server {
         .local_addr()
         .unwrap()
         .port();
-    let mut child = Command::new(LT)
-        .arg("--db")
-        .arg(dir.path().join("tasks.db"))
-        .args([
-            "serve",
-            "--addr",
-            &format!("127.0.0.1:{port}"),
-            "--token-file",
-        ])
-        .arg(&tokens)
-        .spawn()
-        .unwrap();
+    let mut child = spawn_server(&dir, &tokens, port);
     let url = format!("http://127.0.0.1:{port}");
     for _ in 0..100 {
         if reqwest::get(format!("{url}/healthz")).await.is_ok() {
@@ -56,6 +45,21 @@ async fn start_server() -> Server {
     child.kill().unwrap();
     child.wait().unwrap();
     panic!("lt serve did not become healthy");
+}
+
+fn spawn_server(dir: &TempDir, tokens: &std::path::Path, port: u16) -> Child {
+    Command::new(LT)
+        .arg("--db")
+        .arg(dir.path().join("tasks.db"))
+        .args([
+            "serve",
+            "--addr",
+            &format!("127.0.0.1:{port}"),
+            "--token-file",
+        ])
+        .arg(tokens)
+        .spawn()
+        .unwrap()
 }
 
 fn lt(server: &Server, token: &str, actor: &str, args: &[&str]) -> Output {

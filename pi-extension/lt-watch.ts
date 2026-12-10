@@ -15,7 +15,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 interface WatchConfig {
 	actor: string;
@@ -59,57 +59,87 @@ function formatWake(events: TrackerEvent[]): string {
 	].join("\n");
 }
 
+class WatchPoller {
+	private cursor: number | undefined;
+	private lastError = "";
+	private polling = false;
+
+	constructor(
+		private readonly pi: ExtensionAPI,
+		private readonly ctx: ExtensionContext,
+		private readonly config: WatchConfig,
+		private readonly url: string,
+		private readonly token: string,
+		private readonly cursorPath: string,
+	) {
+		this.cursor = existsSync(cursorPath) ? Number(readFileSync(cursorPath, "utf8").trim()) : undefined;
+	}
+
+	private async fetchEvents(after: number): Promise<TrackerEvent[]> {
+		const response = await fetch(`${this.url}/events?after=${after}`, {
+			headers: { Authorization: `Bearer ${this.token}`, "User-Agent": "lt-watch" },
+			signal: AbortSignal.timeout(15_000),
+		});
+		if (!response.ok) throw new Error(`GET /events: HTTP ${response.status}`);
+		return (await response.json()) as TrackerEvent[];
+	}
+
+	private persistEvents(events: TrackerEvent[]): void {
+		const isFirstRun = this.cursor === undefined;
+		if (events.length > 0) this.cursor = events[events.length - 1].id;
+		else this.cursor ??= 0;
+		const foreign = events.filter((event) => event.actor !== this.config.actor);
+		// First run only establishes the cursor: history is not news.
+		if (!isFirstRun && foreign.length > 0) {
+			this.pi.sendMessage(
+				{ customType: "lt-watch", content: formatWake(foreign), display: true },
+				{ triggerTurn: true, deliverAs: "followUp" },
+			);
+		}
+		writeFileSync(this.cursorPath, `${this.cursor}\n`);
+	}
+
+	private notifyError(error: unknown): void {
+		const message = error instanceof Error ? error.message : String(error);
+		if (message !== this.lastError && this.ctx.hasUI) this.ctx.ui.notify(`lt-watch: ${message}`, "warning");
+		this.lastError = message;
+	}
+
+	async poll(): Promise<void> {
+		if (this.polling) return;
+		this.polling = true;
+		try {
+			const events = await this.fetchEvents(this.cursor ?? 0);
+			this.persistEvents(events);
+			this.lastError = "";
+		} catch (error) {
+			this.notifyError(error);
+		} finally {
+			this.polling = false;
+		}
+	}
+}
+
+function createWatcher(pi: ExtensionAPI, ctx: ExtensionContext) {
+	const sessionId = ctx.sessionManager.getSessionId();
+	const config = readWatchConfig(sessionId);
+	if (!config) return undefined;
+
+	const url = config.url ?? "https://tasks.sakuin.org";
+	const token = readFileSync(join(configDir, "token"), "utf8").trim();
+	const cursorPath = join(configDir, `watch-cursor-${sessionId}`);
+	const watcher = new WatchPoller(pi, ctx, config, url, token, cursorPath);
+	return { watcher, config, url };
+}
+
 export default function (pi: ExtensionAPI) {
 	let timer: ReturnType<typeof setInterval> | undefined;
 
 	pi.on("session_start", async (_event, ctx) => {
-		const sessionId = ctx.sessionManager.getSessionId();
-		const config = readWatchConfig(sessionId);
-		if (!config) return;
-
-		const url = config.url ?? "https://tasks.sakuin.org";
-		const token = readFileSync(join(configDir, "token"), "utf8").trim();
-		const cursorPath = join(configDir, `watch-cursor-${sessionId}`);
-		let cursor = existsSync(cursorPath) ? Number(readFileSync(cursorPath, "utf8").trim()) : undefined;
-		let lastError = "";
-		let polling = false;
-
-		const fetchEvents = async (after: number): Promise<TrackerEvent[]> => {
-			const response = await fetch(`${url}/events?after=${after}`, {
-				headers: { Authorization: `Bearer ${token}`, "User-Agent": "lt-watch" },
-				signal: AbortSignal.timeout(15_000),
-			});
-			if (!response.ok) throw new Error(`GET /events: HTTP ${response.status}`);
-			return (await response.json()) as TrackerEvent[];
-		};
-
-		const poll = async () => {
-			if (polling) return;
-			polling = true;
-			try {
-				const events = await fetchEvents(cursor ?? 0);
-				const isFirstRun = cursor === undefined;
-				if (events.length > 0) cursor = events[events.length - 1].id;
-				else cursor ??= 0;
-				const foreign = events.filter((event) => event.actor !== config.actor);
-				// First run only establishes the cursor: history is not news.
-				if (!isFirstRun && foreign.length > 0) {
-					pi.sendMessage(
-						{ customType: "lt-watch", content: formatWake(foreign), display: true },
-						{ triggerTurn: true, deliverAs: "followUp" },
-					);
-				}
-				writeFileSync(cursorPath, `${cursor}\n`);
-				lastError = "";
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				if (message !== lastError && ctx.hasUI) ctx.ui.notify(`lt-watch: ${message}`, "warning");
-				lastError = message;
-			} finally {
-				polling = false;
-			}
-		};
-
+		const watch = createWatcher(pi, ctx);
+		if (!watch) return;
+		const { watcher, config, url } = watch;
+		const poll = () => watcher.poll();
 		await poll();
 		timer = setInterval(poll, (config.intervalSeconds ?? 60) * 1000);
 		if (ctx.hasUI) ctx.ui.notify(`lt-watch: watching ${url} as ${config.actor}`, "info");

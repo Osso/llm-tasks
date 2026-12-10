@@ -113,6 +113,23 @@ async fn handle_task_command(
     match command {
         Command::Show { id } => cmd_show(context.db, &id, context.json).await?,
         Command::Claim { id, project } => cmd_claim(context, id, project).await?,
+        command @ Command::Update { .. } => update_task_command(command, context).await?,
+        Command::Close { id } => cmd_close(context.db, &id, context.actor).await?,
+        Command::Comment { id, content } => {
+            cmd_comment(context.db, &id, &content, context.actor, context.json).await?
+        }
+        Command::Dep { command } => cmd_dep(context.db, command).await?,
+        Command::History { id } => cmd_history(context.db, &id, context.json).await?,
+        command => return handle_task_details(command, context).await,
+    }
+    Ok(())
+}
+
+async fn update_task_command(
+    command: Command,
+    context: &CommandContext<'_, impl TaskStore>,
+) -> anyhow::Result<()> {
+    match command {
         Command::Update {
             id,
             status,
@@ -136,12 +153,16 @@ async fn handle_task_command(
             context.db.update_task(&id, updates, context.actor).await?;
             println!("Updated {}", id);
         }
-        Command::Close { id } => cmd_close(context.db, &id, context.actor).await?,
-        Command::Comment { id, content } => {
-            cmd_comment(context.db, &id, &content, context.actor, context.json).await?
-        }
-        Command::Dep { command } => cmd_dep(context.db, command).await?,
-        Command::History { id } => cmd_history(context.db, &id, context.json).await?,
+        _ => unreachable!("update command router received another command"),
+    }
+    Ok(())
+}
+
+async fn handle_task_details(
+    command: Command,
+    context: &CommandContext<'_, impl TaskStore>,
+) -> anyhow::Result<()> {
+    match command {
         Command::Attach {
             id,
             path,
@@ -155,6 +176,16 @@ async fn handle_task_command(
             })?
         }
         Command::Attachment { id, output } => cmd_attachment(context.db, id, output).await?,
+        command => return handle_question_command(command, context).await,
+    }
+    Ok(())
+}
+
+async fn handle_question_command(
+    command: Command,
+    context: &CommandContext<'_, impl TaskStore>,
+) -> anyhow::Result<()> {
+    match command {
         Command::Ask { id, questions } => {
             let questions = serde_json::from_str(&read_arg(&questions)?)?;
             let set = context

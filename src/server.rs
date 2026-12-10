@@ -110,6 +110,12 @@ fn api(state: AppState) -> Router {
         )
         .route("/tasks/{id}/comments", get(get_comments).post(add_comment))
         .route("/tasks/{id}/events", get(get_events))
+        .merge(attachment_and_question_routes())
+        .with_state(state)
+}
+
+fn attachment_and_question_routes() -> Router<AppState> {
+    Router::new()
         .route(
             "/tasks/{id}/attachments",
             get(list_attachments)
@@ -122,7 +128,6 @@ fn api(state: AppState) -> Router {
             get(list_questions).post(ask_questions),
         )
         .route("/questions/{id}/answer", post(answer_questions))
-        .with_state(state)
 }
 
 pub fn load_tokens(path: &Path) -> anyhow::Result<Vec<String>> {
@@ -338,12 +343,11 @@ async fn mark_delivered(
     headers: HeaderMap,
     Json(body): Json<MarkDelivered>,
 ) -> Response {
-    no_content(
-        state
-            .db
-            .mark_delivered(&id, &body.due_at, actor(&headers))
-            .await,
-    )
+    let result = state
+        .db
+        .mark_delivered(&id, &body.due_at, actor(&headers))
+        .await;
+    no_content(result)
 }
 
 async fn get_task(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
@@ -482,13 +486,11 @@ async fn add_comment(
     headers: HeaderMap,
     Json(body): Json<AddComment>,
 ) -> Response {
-    result_response(
-        state
-            .db
-            .add_comment(&id, actor(&headers), &body.content)
-            .await,
-        StatusCode::CREATED,
-    )
+    let result = state
+        .db
+        .add_comment(&id, actor(&headers), &body.content)
+        .await;
+    result_response(result, StatusCode::CREATED)
 }
 
 #[derive(Deserialize)]
@@ -609,13 +611,11 @@ async fn ask_questions(
     headers: HeaderMap,
     Json(body): Json<AskQuestions>,
 ) -> Response {
-    result_response(
-        state
-            .db
-            .ask_questions(&id, body.questions, actor(&headers))
-            .await,
-        StatusCode::CREATED,
-    )
+    let result = state
+        .db
+        .ask_questions(&id, body.questions, actor(&headers))
+        .await;
+    result_response(result, StatusCode::CREATED)
 }
 
 async fn list_questions(State(state): State<AppState>, AxumPath(id): AxumPath<String>) -> Response {
@@ -633,10 +633,9 @@ async fn answer_questions(
     headers: HeaderMap,
     Json(body): Json<AnswerQuestions>,
 ) -> Response {
-    no_content(
-        state
-            .db
-            .answer_questions(id, body.answers, actor(&headers))
-            .await,
-    )
+    let result = state
+        .db
+        .answer_questions(id, body.answers, actor(&headers))
+        .await;
+    no_content(result)
 }

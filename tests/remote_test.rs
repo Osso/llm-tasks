@@ -43,7 +43,22 @@ async fn spawn_test_api() -> (String, StubState) {
 async fn record_request(State(state): State<StubState>, request: Request<Body>) -> Response<Body> {
     let (parts, body) = request.into_parts();
     let bytes = to_bytes(body, usize::MAX).await.unwrap();
-    state.0.lock().unwrap().push(RecordedRequest {
+    state.0.lock().unwrap().push(request_record(&parts, &bytes));
+    let (status, body) = stub_response(&parts);
+    let mut response = Response::new(Body::from(if status == 204 {
+        String::new()
+    } else {
+        body.to_string()
+    }));
+    *response.status_mut() = axum::http::StatusCode::from_u16(status).unwrap();
+    response
+        .headers_mut()
+        .insert("content-type", "application/json".parse().unwrap());
+    response
+}
+
+fn request_record(parts: &axum::http::request::Parts, bytes: &[u8]) -> RecordedRequest {
+    RecordedRequest {
         method: parts.method.to_string(),
         path: parts.uri.to_string(),
         authorization: parts
@@ -59,11 +74,13 @@ async fn record_request(State(state): State<StubState>, request: Request<Body>) 
         body: if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap()
+            serde_json::from_slice(bytes).unwrap()
         },
-    });
+    }
+}
 
-    let (status, body) = match parts.uri.path() {
+fn stub_response(parts: &axum::http::request::Parts) -> (u16, Value) {
+    match parts.uri.path() {
         "/tasks/not-found" => (404, json!({"error": "task absent"})),
         "/tasks/conflict/claim" => (409, json!({"error": "claim denied"})),
         "/tasks/failure" => (500, json!({"error": "database offline"})),
@@ -71,6 +88,12 @@ async fn record_request(State(state): State<StubState>, request: Request<Body>) 
         "/tasks/task%20one" => (200, task_json()),
         "/tasks/task one" => (200, task_json()),
         "/tasks/task%20one/comments" if parts.method == "POST" => (201, comment_json()),
+        _ => generic_task_reply(parts),
+    }
+}
+
+fn generic_task_reply(parts: &axum::http::request::Parts) -> (u16, Value) {
+    match parts.uri.path() {
         path if path.ends_with("/comments") && parts.method == "GET" => {
             (200, json!([comment_json()]))
         }
@@ -82,17 +105,7 @@ async fn record_request(State(state): State<StubState>, request: Request<Body>) 
         "/tasks/claim" if parts.method == "POST" => (200, task_json()),
         path if path.starts_with("/tasks/") && parts.method == "GET" => (200, task_json()),
         _ => (204, Value::Null),
-    };
-    let mut response = Response::new(Body::from(if status == 204 {
-        String::new()
-    } else {
-        body.to_string()
-    }));
-    *response.status_mut() = axum::http::StatusCode::from_u16(status).unwrap();
-    response
-        .headers_mut()
-        .insert("content-type", "application/json".parse().unwrap());
-    response
+    }
 }
 
 fn task_json() -> Value {
