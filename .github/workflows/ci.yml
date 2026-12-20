@@ -29,3 +29,6 @@ jobs:
 
       - name: Run tests
         run: cargo test --all-targets --all-features
+
+      - name: Run deployment wrapper tests
+        run: ./run-tests.sh

@@ -53,4 +53,9 @@ allows only aso to reach it. Writes from the page are recorded with actor `web`.
 
 ## Install
 
-`./deploy.sh` installs `lt` into `~/.local/bin`.
+Run `./install.sh` from the checkout to install `lt` into `~/.local/bin`.
+
+## Service releases
+
+`./deploy.sh` is for Release Manager only. See the [release contract](docs/specs/service-releases.md)
+and the [operator guide](docs/wiki/systems/service-releases.md).
