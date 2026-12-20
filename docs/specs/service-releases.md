@@ -4,10 +4,10 @@
 
 ## What it must do
 
-- [ ] Build the tracked clean Git HEAD with the standalone locked flake. Stage only a regular `bin/lt` with mode `0755`, under directories with mode `0755`. Do not replace or remove existing staged revisions.
-- [ ] Publish only from the managed read-only revision tree, after it matches the required layout and the expected manifest digest. Use data version `1` and changes `llm-tasks service`.
-- [ ] Stage, activate, or roll back only the supplied SHA-256 release digest. After activation or rollback, require the installed and running releases to match that digest and report healthy.
-- [ ] Use only the fixed managed RM client, URL, and CA for managed operations. Report job IDs when known, including on poll failure. Do not log raw RM output or retry an unconfirmed submission.
+- [x] Build the tracked clean Git HEAD with the standalone locked flake. Stage only a regular `bin/lt` with mode `0755`, under directories with mode `0755`. Do not replace or remove existing staged revisions.
+- [x] Publish only from the managed read-only revision tree, after it matches the required layout and the expected manifest digest. Use data version `1` and changes `llm-tasks service`.
+- [x] Stage, activate, or roll back only the supplied SHA-256 release digest. After activation or rollback, require the installed and running releases to match that digest and report healthy.
+- [x] Use only the fixed managed RM client, URL, and CA for managed operations. Report job IDs when known, including on poll failure. Do not log raw RM output or retry an unconfirmed submission.
 
 ## How it works
 
