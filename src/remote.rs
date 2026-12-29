@@ -30,7 +30,9 @@ impl HttpStore {
             base_url.set_path(&path);
         }
         Ok(Self {
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .build()
+                .context("cannot create the HTTPS client")?,
             base_url,
             token: token.to_owned(),
         })
