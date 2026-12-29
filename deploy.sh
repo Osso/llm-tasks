@@ -12,7 +12,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-HOST = "sakuin"
+HOST = "nas"
 APP = "llm-tasks"
 META = ("1", "llm-tasks service")
 REPO = Path(__file__).resolve().parent

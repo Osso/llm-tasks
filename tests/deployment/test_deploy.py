@@ -71,7 +71,7 @@ class DeployTests(unittest.TestCase):
         self.enterContext(contextlib.redirect_stdout(self.stdout))
 
     def run_call(self, action, digest=None):
-        args = [f"action=app.{action}", "hostId=sakuin", "appId=llm-tasks"]
+        args = [f"action=app.{action}", "hostId=nas", "appId=llm-tasks"]
         if digest is not None:
             args.append(f"releaseDigest={digest}")
         return mock.call([*MANAGED, "run", *args], env=RM_ENV, capture_output=True)
@@ -169,7 +169,7 @@ class DeployTests(unittest.TestCase):
                     [
                         *MANAGED,
                         "publish",
-                        "sakuin",
+                        "nas",
                         "llm-tasks",
                         tree,
                         REV,

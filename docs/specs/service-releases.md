@@ -1,6 +1,6 @@
 # Service releases
 
-`deploy.sh` prepares and selects `sakuin/llm-tasks` releases through Release Manager (RM). It does not install the local CLI. See the [operator guide](../wiki/systems/service-releases.md).
+`deploy.sh` prepares and selects `nas/llm-tasks` releases through Release Manager (RM). It does not install the local CLI. See the [operator guide](../wiki/systems/service-releases.md).
 
 ## What it must do
 
