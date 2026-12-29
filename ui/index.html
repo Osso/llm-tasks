@@ -218,17 +218,36 @@ dialog label { display: grid; gap: 4px; color: var(--text-2); }
   .counts { display: none; }
   .field, .btn, select, textarea { font-size: 16px; }
 }
+[hidden] { display: none !important; }
+.bar .view { font-weight: 600; padding: 6px; color: var(--text-2); }
+.view[aria-current] { color: var(--accent-text); border-bottom: 2px solid; }
+.list .row.request { display: flex; gap: 14px; min-height: 46px; width: 100%; text-align: left; border-top: none; border-right: none; }
+.list .row.request:not(.selected, .cursor, :hover) { background: var(--bg); }
+.request-body { gap: 10px; overflow-wrap: anywhere; }
+.request-body h2, .result h2 { margin: 12px 0 4px; }
+.request-body .linkish { justify-self: start; }
+.request .title { flex: 1; }
+.result { border-left: 2px solid var(--border-strong); padding-left: 12px; margin-top: 12px; }
+.result summary { cursor: pointer; color: var(--accent-text); }
+.result p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.proof img, .proof video { display: block; max-width: 100%; max-height: 300px; margin-block: 8px; }
+.proof img { cursor: zoom-in; }
+.proof img.full { max-height: none; cursor: zoom-out; }
+#links { max-height: 190px; overflow: auto; }
+#links label { display: flex; padding: 4px; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
 <div class="app">
   <header class="bar">
-    <h1>Tasks</h1>
+    <button id="tasks-view" class="linkish view">Tasks</button>
+    <button id="requests-view" class="linkish view">Requests</button>
     <select class="field" id="project" aria-label="Project"></select>
     <div class="counts" id="counts"></div>
     <div class="search"><input class="field" id="search" type="search" placeholder="Filter" aria-label="Filter tasks by text"><kbd>/</kbd></div>
     <select class="field" id="assignee" aria-label="Filter by assignee"></select>
     <button class="btn ghost" id="toggle-ready" aria-pressed="false" title="Only tasks an agent can claim now">Ready only</button>
+    <button class="btn primary" id="new-request" hidden>New request</button>
     <button class="btn primary" id="new-task">New task <kbd>C</kbd></button>
     <span class="sync" id="sync" aria-live="polite">Loading</span>
   </header>
@@ -255,6 +274,20 @@ dialog label { display: grid; gap: 4px; color: var(--text-2); }
   </form>
 </dialog>
 
+<dialog id="request-dialog">
+  <form id="request-form">
+    <h2 id="request-heading"></h2>
+    <label>Project <input class="field" name="project" list="project-names" required></label>
+    <label>Title <input class="field" name="title" required></label>
+    <label>Original request <textarea class="field" name="description" rows="3" required></textarea></label>
+    <label>Fulfillment <select class="field" name="fulfillment"></select></label>
+    <label>Evidence <textarea class="field" name="evidence" rows="4" placeholder="What did you observe? Include measurements or links."></textarea></label>
+    <label>Implementation tasks <input class="field" type="search" id="find-link" placeholder="Filter by task ID, project or title"></label>
+    <div id="links"></div>
+    <div id="request-error" role="alert"></div>
+    <div class="row-actions"><button class="btn" type="button" id="cancel-request">Cancel</button><button class="btn primary" type="submit">Save</button></div>
+  </form>
+</dialog>
 <script>
 "use strict";
 const ACTOR = "web";
@@ -267,7 +300,7 @@ const PRIORITY_LABEL = ["None", "Low", "Medium", "High"];
 const COMPLETED_LIMIT = 50;
 
 const state = {
-  tasks: [], ready: new Set(), cursor: 0,
+  tasks: [], requests: [], requestView: location.hash.startsWith("#requests"), ready: new Set(), cursor: 0,
   selected: null, detail: null, cursorId: null,
   filter: "", assignee: "", readyOnly: false,
   project: new URLSearchParams(location.search).get("project") || "",
@@ -342,7 +375,8 @@ function bytes(size) {
 
 // ---- data ----
 async function refresh() {
-  const [tasks, ready] = await Promise.all([api("GET", "/tasks"), api("GET", "/tasks/ready")]);
+  const [tasks, ready, requests] = await Promise.all([api("GET", "/tasks"), api("GET", "/tasks/ready"), api("GET", "/requests")]);
+  state.requests = requests;
   state.tasks = tasks;
   state.ready = new Set(ready.map((task) => task.id));
   if (state.selected) await loadDetail(state.selected);
@@ -350,12 +384,19 @@ async function refresh() {
   render();
 }
 async function loadDetail(id) {
+  if (state.requestView) {
+    const request = state.requests.find((item) => item.id === id);
+    if (!request) throw new Error("Request not found");
+    const files = await Promise.all(request.task_ids.map((key) => api("GET", `/tasks/${encodeURIComponent(key)}/attachments`)));
+    if (state.requestView && state.selected === id) state.detail = { request, files: files.flat() };
+    return;
+  }
   const base = `/tasks/${encodeURIComponent(id)}`;
   const [task, comments, events, deps, files, questions] = await Promise.all([
     api("GET", base), api("GET", `${base}/comments`), api("GET", `${base}/events`),
     api("GET", `${base}/dependencies`), api("GET", `${base}/attachments`), api("GET", `${base}/questions`),
   ]);
-  state.detail = { task, comments, events, deps, files, questions };
+  if (!state.requestView && state.selected === id) state.detail = { task, comments, events, deps, files, questions };
 }
 async function initCursor() {
   const events = await api("GET", "/events?after=0");
@@ -368,6 +409,8 @@ async function poll() {
       state.cursor = events[events.length - 1].id;
       await refresh();
     } else {
+      const requests = await api("GET", "/requests");
+      if (JSON.stringify(requests) !== JSON.stringify(state.requests)) await refresh();
       markSynced();
     }
   } catch (error) {
@@ -407,11 +450,12 @@ function renderCounts() {
     h("span", null, h("b", { class: "num" }, count("blocked")), " blocked"));
 }
 function projectNames() {
-  return [...new Set(state.tasks.map((task) => task.project))].sort();
+  return [...new Set([...state.tasks, ...state.requests].map((item) => item.project))].sort();
 }
 function renderProjects() {
   const names = projectNames();
-  const open = (name) => state.tasks.filter((task) => task.project === name && groupOf(task) !== "completed").length;
+  const open = (name) => state.requestView ? state.requests.filter((r) => r.project === name).length :
+    state.tasks.filter((task) => task.project === name && groupOf(task) !== "completed").length;
   $("project").replaceChildren(h("option", { value: "" }, "All projects"),
     ...names.map((name) => h("option", { value: name }, `${name} (${open(name)})`)));
   $("project").value = names.includes(state.project) ? state.project : "";
@@ -456,6 +500,7 @@ function taskRow(task) {
     timeEl(task.updated_at));
 }
 function renderList() {
+  if (state.requestView) return renderRequestList();
   const tasks = visibleTasks();
   const list = $("list");
   const scroll = list.scrollTop;
@@ -509,17 +554,148 @@ function renderProps(task) {
     propRow("Project", project), propRow("Due", due), propRow("Branch", branch),
     h("span", { class: "muted" }, "Created"), h("span", null, timeEl(task.created_at)));
 }
+const FULFILLMENT = { not_checked: "Not checked", partial: "Partly done", fulfilled: "Fulfilled", missing: "Missing", dropped: "Dropped" };
+
+function renderRequestList() {
+  const matches = state.requests.filter((r) => inProject(r) &&
+    [r.id, r.title, r.description, r.evidence, FULFILLMENT[r.fulfillment], ...r.task_ids].join(" ").toLowerCase().includes(state.filter.toLowerCase()));
+  const rows = matches.map((r) => h("button", {
+    class: `row request${state.selected === r.id ? " selected" : ""}${state.cursorId === r.id ? " cursor" : ""}`,
+    dataset: { id: r.id }, role: "option", "aria-selected": String(state.selected === r.id), onclick: () => select(r.id),
+  }, state.project ? null : h("span", { class: "mono muted" }, r.project), h("strong", { class: "title" }, r.title), FULFILLMENT[r.fulfillment]));
+  if (!rows.length) rows.push(h("div", { class: "empty" }, "No matching requests."));
+  $("list").replaceChildren(...rows);
+}
+
+function showView(requestView, id = null) {
+  state.requestView = requestView;
+  state.cursorId = null;
+  state.filter = $("search").value = "";
+  for (const key of ["assignee", "toggle-ready", "new-task", "counts"]) $(key).hidden = requestView;
+  $("new-request").hidden = !requestView;
+  $("requests-view").toggleAttribute("aria-current", requestView);
+  $("tasks-view").toggleAttribute("aria-current", !requestView);
+  const name = requestView ? "Requests" : "Tasks";
+  $("list").setAttribute("aria-label", name);
+  $("search").setAttribute("aria-label", `Filter ${name.toLowerCase()} by text`);
+  return select(id);
+}
+
+function followHash() {
+  const hash = decodeURIComponent(location.hash.slice(1));
+  const requests = hash === "requests" || hash.startsWith("requests/");
+  return showView(requests, (requests ? hash.split("/")[1] : hash) || null);
+}
+
+function editRequest(request, task) {
+  const form = $("request-form");
+  form.reset();
+  $("request-heading").textContent = request ? "Correct result" : "New request";
+  $("request-error").textContent = "";
+  const fields = form.elements;
+  for (const key of ["project", "title", "description"]) {
+    fields[key].readOnly = Boolean(request);
+    fields[key].value = request ? request[key] : "";
+  }
+  if (!request) fields.project.value = task?.project || state.project;
+  fields.fulfillment.value = request?.fulfillment || "not_checked";
+  fields.evidence.value = request?.evidence || "";
+  const linked = new Set(request?.task_ids || (task ? [task.id] : []));
+  const tasks = state.tasks.slice().sort((a, b) => Number(linked.has(b.id)) - Number(linked.has(a.id)));
+  $("links").replaceChildren(...tasks.map((item) => h("label", null,
+    h("input", { type: "checkbox", name: "task_ids", value: item.id, checked: linked.has(item.id) }),
+    `${item.id} · ${item.project} · ${item.title}`)));
+  form.onsubmit = (event) => saveRequest(event, request);
+  $("request-dialog").showModal();
+  (request ? fields.fulfillment : fields.title).focus();
+}
+
+async function saveRequest(event, request) {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  const body = { fulfillment: form.get("fulfillment"), evidence: form.get("evidence"), task_ids: form.getAll("task_ids") };
+  if (!request) Object.assign(body, { project: form.get("project").trim(), title: form.get("title").trim(), description: form.get("description") });
+  const submit = event.target.querySelector('[type="submit"]');
+  submit.disabled = true;
+  try {
+    const saved = request ? await api("PATCH", `/requests/${encodeURIComponent(request.id)}`, body) : await api("POST", "/requests", body);
+    $("request-dialog").close();
+    await refresh();
+    if (!request) await showView(true, saved.id);
+  } catch (error) {
+    if ($("request-dialog").open) $("request-error").textContent = error.message;
+    else toast(`Saved, but could not refresh: ${error.message}`, true);
+  } finally { submit.disabled = false; }
+}
+
+$("request-form").elements.fulfillment.replaceChildren(...Object.entries(FULFILLMENT).map(([value, label]) => h("option", { value }, label)));
+$("find-link").oninput = (event) => {
+  for (const row of $("links").children) row.hidden = !row.textContent.toLowerCase().includes(event.target.value.toLowerCase());
+};
+$("cancel-request").onclick = () => $("request-dialog").close();
+$("new-request").onclick = () => editRequest();
+$("tasks-view").onclick = () => showView(false);
+$("requests-view").onclick = () => showView(true);
+
+function richText(text) {
+  return text.split(/(https?:\/\/[^\s<>]+|\blt-[a-z0-9]+\b)/gi).map((part) => {
+    if (/^https?:\/\//i.test(part)) return h("a", { href: part, rel: "noreferrer", target: "_blank" }, part);
+    if (state.tasks.some((task) => task.id === part)) return h("a", { href: `#${part}` }, part);
+    return part;
+  });
+}
+
+function proof(file) {
+  const src = `/attachments/${file.id}`;
+  let media;
+  if (/^image\/(png|jpeg|gif|webp)$/.test(file.mime_type)) {
+    media = h("img", { src, alt: file.name, loading: "lazy", onclick: (e) => e.target.classList.toggle("full") });
+  } else if (file.mime_type.startsWith("video/")) media = h("video", { src, controls: true, preload: "none" });
+  return h("div", { class: "proof" }, media, h("a", { href: src, download: file.name }, file.name));
+}
+
+function resultContent(request) {
+  return [h("h2", null, "Original request"), h("div", { class: "desc-view" }, richText(request.description)),
+    h("h2", null, "Fulfillment"), FULFILLMENT[request.fulfillment],
+    h("h2", null, "Evidence"), h("div", { class: "desc-view" }, richText(request.evidence || "No evidence recorded.")),
+    h("button", { class: "linkish", onclick: () => editRequest(request) }, "Correct result"),
+    h("h2", null, "Implementation tasks"), ...request.task_ids.map((id) => {
+      const task = state.tasks.find((item) => item.id === id);
+      return h("div", null, h("a", { href: `#${id}` }, `${id} ${task.title}`), ` · ${STATUS_LABEL[task.status] || task.status}`);
+    })];
+}
+
+function renderRequestDetail(panel, request, files) {
+  panel.replaceChildren(h("div", { class: "detail-head" }, request.id,
+    h("button", { class: "btn ghost", onclick: () => select(null) }, "Esc")),
+    h("div", { class: "detail-body request-body" }, h("h1", null, request.title), ...resultContent(request), ...files.map(proof)));
+  panel.hidden = false;
+  $("main").classList.add("with-detail");
+}
+
 function renderDescription(task) {
   const editing = state.drafts.description !== undefined;
   if (!editing) {
     return h("section", null, h("h2", null, "Description", h("button", { class: "linkish", onclick: () => { state.drafts.description = task.description || ""; renderDetail(); } }, "Edit")),
-      task.description ? h("div", { class: "desc-view" }, task.description) : h("div", { class: "muted" }, "No description."));
+      task.description ? h("div", { class: "desc-view" }, richText(task.description)) : h("div", { class: "muted" }, "No description."),
+      state.requests.filter((r) => r.task_ids.includes(task.id)).map((r) => h("details", { class: "result", open: true },
+        h("summary", null, `${r.title} · ${FULFILLMENT[r.fulfillment]}`), ...resultContent(r),
+        h("a", { href: `#requests/${r.id}` }, "View all evidence"))),
+      state.detail.files.map(proof), h("button", { class: "linkish", onclick: () => editRequest(null, task) }, "New linked request"));
   }
-  const area = h("textarea", { class: "field", rows: 10, value: state.drafts.description, oninput: (e) => { state.drafts.description = e.target.value; } });
+  const area = h("textarea", { class: "field", rows: 10, oninput: (e) => { state.drafts.description = e.target.value; } });
+  area.value = state.drafts.description;
   queueMicrotask(() => area.focus());
   return h("section", null, h("h2", null, "Description"), area,
     h("div", { class: "inline-actions" },
-      h("button", { class: "btn primary", onclick: () => { const text = state.drafts.description; delete state.drafts.description; patch({ description: text }); } }, "Save"),
+      h("button", { class: "btn primary", onclick: () => {
+        const drafts = state.drafts;
+        return act("Save description", async () => {
+          const description = drafts.description;
+          await api("PATCH", `/tasks/${encodeURIComponent(task.id)}`, { description });
+          if (drafts.description === description) delete drafts.description;
+        });
+      } }, "Save"),
       h("button", { class: "btn ghost", onclick: () => { delete state.drafts.description; renderDetail(); } }, "Cancel")));
 }
 function renderDeps(deps) {
@@ -615,6 +791,7 @@ function renderDetail() {
   const panel = $("detail");
   const main = $("main");
   if (!state.selected || !state.detail) { panel.hidden = true; main.classList.remove("with-detail"); return; }
+  if (state.detail.request) return renderRequestDetail(panel, state.detail.request, state.detail.files);
   const { task, comments, events, deps, files, questions } = state.detail;
   const focusedId = document.activeElement && panel.contains(document.activeElement) ? document.activeElement.id : null;
   const scroll = panel.scrollTop;
@@ -646,7 +823,10 @@ async function select(id) {
   state.drafts = {};
   state.selected = id;
   state.cursorId = id || state.cursorId;
-  history.replaceState(null, "", `${location.pathname}${location.search}${id ? `#${id}` : ""}`);
+  const hash = state.requestView ? `requests${id ? `/${id}` : ""}` : id;
+  history.replaceState(null, "", `${location.pathname}${location.search}${hash ? `#${hash}` : ""}`);
+  state.detail = null;
+  $("detail").scrollTop = 0;
   if (!id) { state.detail = null; render(); return; }
   try { await loadDetail(id); }
   catch (error) { toast(`Open ${id}: ${error.message}`, true); state.selected = null; state.detail = null; }
@@ -690,6 +870,7 @@ function moveCursor(step) {
   if (state.selected) select(state.cursorId);
 }
 document.addEventListener("keydown", (e) => {
+  if ($("request-dialog").open) return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || $("create-dialog").open;
   if (e.key === "Escape" && !$("create-dialog").open) {
     if (typing) { document.activeElement.blur(); return; }
@@ -697,10 +878,10 @@ document.addEventListener("keydown", (e) => {
   }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "/") { e.preventDefault(); $("search").focus(); }
-  else if (e.key === "c") { e.preventDefault(); $("new-task").click(); }
+  else if (e.key === "c") { e.preventDefault(); $(state.requestView ? "new-request" : "new-task").click(); }
   else if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); moveCursor(1); }
   else if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); moveCursor(-1); }
-  else if (e.key === "Enter" && state.cursorId) { select(state.cursorId); }
+  else if (e.key === "Enter" && state.cursorId && document.activeElement === document.body) { select(state.cursorId); }
 });
 
 // ---- boot ----
@@ -708,16 +889,12 @@ document.addEventListener("keydown", (e) => {
   try {
     await initCursor();
     await refresh();
-    const fromHash = decodeURIComponent(location.hash.slice(1));
-    if (fromHash) await select(fromHash);
+    await followHash();
   } catch (error) {
     $("sync").classList.add("stale");
     $("sync").textContent = `Offline: ${error.message}`;
   }
-  window.addEventListener("hashchange", () => {
-    const id = decodeURIComponent(location.hash.slice(1));
-    if (id !== (state.selected || "")) select(id || null);
-  });
+  window.addEventListener("hashchange", followHash);
   setInterval(poll, 3000);
   // Re-group too: a scheduled task becomes pending when its due time passes, with no event.
   setInterval(() => {
