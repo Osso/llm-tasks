@@ -41,7 +41,8 @@ cannot claim the same task. The CLI reports an error when no task is ready.
 
 `lt serve` speaks plain HTTP; put a TLS-terminating proxy in front of it. The API
 contract is [docs/specs/http-api.md](docs/specs/http-api.md). Production runs on
-the sakuin droplet as `tasks.sakuin.org` (`sakuin/ops/nixos/llm-tasks.nix`).
+the NAS as `https://tasks.localdomain`, reachable at home only. Its certificate comes from a
+private CA: set `SSL_CERT_FILE=/etc/ssl/osso/nas-ca.pem` for the `lt` command.
 
 ## Dashboard
 
