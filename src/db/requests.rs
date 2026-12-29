@@ -37,6 +37,8 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Optio
 #[serde(deny_unknown_fields)]
 pub(crate) struct RequestPatch {
     #[serde(default, deserialize_with = "present")]
+    project: Option<String>,
+    #[serde(default, deserialize_with = "present")]
     fulfillment: Option<String>,
     #[serde(default, deserialize_with = "present")]
     evidence: Option<String>,
@@ -75,7 +77,10 @@ impl Database {
         patch: RequestPatch,
     ) -> Result<OriginalRequest> {
         ensure!(
-            patch.fulfillment.is_some() || patch.evidence.is_some() || patch.task_ids.is_some(),
+            patch.project.is_some()
+                || patch.fulfillment.is_some()
+                || patch.evidence.is_some()
+                || patch.task_ids.is_some(),
             Invalid("empty request patch".into())
         );
         self.write_request(id, None, patch).await
@@ -105,6 +110,9 @@ impl Database {
         original: Option<(String, String, String)>,
         patch: RequestPatch,
     ) -> Result<OriginalRequest> {
+        if let Some(project) = &patch.project {
+            validate_project(project)?;
+        }
         if let Some(value) = patch.fulfillment.as_deref() {
             ensure!(
                 matches!(
@@ -127,8 +135,8 @@ impl Database {
             }
             let changed = tx.execute(
                 "UPDATE requests SET fulfillment = COALESCE(?2, fulfillment),
-                 evidence = COALESCE(?3, evidence) WHERE id = ?1",
-                params![id, patch.fulfillment, patch.evidence],
+                 evidence = COALESCE(?3, evidence), project = COALESCE(?4, project) WHERE id = ?1",
+                params![id, patch.fulfillment, patch.evidence, patch.project],
             )?;
             ensure!(changed == 1, NotFound(format!("request {id} not found")));
             if let Some(ids) = patch.task_ids {

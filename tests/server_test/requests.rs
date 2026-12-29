@@ -76,6 +76,18 @@ async fn original_words_and_review_survive_reopen_outside_ready_queue() {
         .await,
         record
     );
+    record["project"] = json!("moved");
+    assert_eq!(
+        api(
+            &client,
+            Method::PATCH,
+            &item,
+            json!({"project":"moved"}),
+            200
+        )
+        .await,
+        record
+    );
     let db = Database::open(&dir.path().join("tasks.db")).await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dashboard = format!("http://{}/requests", listener.local_addr().unwrap());
@@ -186,7 +198,11 @@ async fn reject_invalid_requests_and_immutable_edits() {
     .await;
     let record = api(&client, Method::POST, &url, original(), 201).await;
     let item = format!("{url}/{}", record["id"].as_str().unwrap());
-    for patch in [json!({}), json!({"fulfillment":"done"})] {
+    for patch in [
+        json!({}),
+        json!({"fulfillment":"done"}),
+        json!({"project":"Bad Project"}),
+    ] {
         api(&client, Method::PATCH, &item, patch, 400).await;
     }
     for patch in [
