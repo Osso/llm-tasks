@@ -49,7 +49,11 @@ the sakuin droplet as `tasks.sakuin.org` (`sakuin/ops/nixos/llm-tasks.nix`).
 (`ui/index.html`, compiled into the binary) and the same API without bearer auth.
 Bind it only to an address the network already restricts. Production binds it to
 the droplet's home-WireGuard address, `http://192.168.5.4:8096/`; the home router
-allows only aso to reach it. Writes from the page are recorded with actor `web`.
+allows only aso to reach it. The dashboard sends actor `web`.
+
+Select **Requests** (`/#requests`) to record the original words, link implementation tasks and review evidence. From a task description, select **New linked request** to include that task. Expand a linked result to inspect the evidence, open a related task or select **Correct result**. Corrections change the fulfillment, evidence or links, not the original words. Closing a task never fulfills a request. No review is required to claim or close work.
+
+The dashboard displays HTTP(S) links and task IDs in descriptions. Attached images and videos can be viewed inline. Request records use the [HTTP API](docs/specs/http-api.md), not the CLI ready queue.
 
 ## Install
 

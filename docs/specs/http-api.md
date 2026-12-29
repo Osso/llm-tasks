@@ -78,7 +78,13 @@ Request bodies are JSON except for attachment uploads. Store errors are `{"error
 | invalid JSON data / missing required field | 422 (axum default rejection) |
 | anything else | 500 |
 
+## Interactive descriptions
+
+The dashboard lists original requests at `/#requests`, with project and text filters. Each request shows its original words, fulfillment, evidence, linked tasks and their attachments. Task descriptions link to other tasks and URLs and show linked results inline. **Correct result** changes the review or task links without changing the original words or closing any task. A failed save keeps the form open. The dashboard checks `/requests` independently of task events.
+
 ## Tests asserting this spec
+
+- `tests/request_ui.py`: create from a completed task, view the evidence and attachment, correct the result and reload. Run `cargo build --bin lt` then `uv run --with playwright python tests/request_ui.py` with system Chromium. Playwright drives an isolated local dashboard; it is not a runtime dependency.
 
 - `tests/db_test.rs`: atomic claim (concurrent claimers, one winner, one event pair); cross-project claim rejection; one-command claim (priority, project filter, concurrent `claim_next` never double-claims); due listing, due-time validation, delivery reset on reschedule/reopen, stale or repeated delivery conflicts; future reminders not ready; question validation, ready blocking until answered, single answer; attachment round trip, size cap.
 - `tests/db_test.rs` (projects): validation, `?project` filter, moving a task with its event; legacy database with tasks refuses to open until backfilled, then rebuilds NOT NULL keeping tasks, due times and dependencies.
