@@ -41,7 +41,7 @@ Request bodies are JSON except for attachment uploads. Store errors are `{"error
 | GET | `/rules` | — | 200 markdown text (404 when unconfigured) | — |
 | GET | `/requests` | — | 200 `[OriginalRequest]` | — |
 | POST | `/requests` | `{"project", "title", "description", "fulfillment"?, "evidence"?, "task_ids"?}` | 201 `OriginalRequest` (all fields plus string `id`) | — |
-| PATCH | `/requests/{id}` | `{"project"?, "fulfillment"?, "evidence"?, "task_ids"?}` | 200 `OriginalRequest` | — |
+| PATCH | `/requests/{id}` | `{"project"?, "fulfillment"?, "evidence"?, "task_ids"?, "add_words"?}`; `add_words` goes below `description`, whose stored text never changes | 200 `OriginalRequest` | — |
 | POST | `/requests/{id}/walkthrough/ask` | — | 200 `OriginalRequest` | — |
 | POST | `/tasks` | `{"project", "title", "description"?, "priority"?}` | 201 `Task` | `create_task` |
 | GET | `/tasks?status=&assignee=&project=` | — | 200 `[Task]` | `list_tasks` |

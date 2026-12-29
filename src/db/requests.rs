@@ -44,6 +44,9 @@ pub(crate) struct RequestPatch {
     evidence: Option<String>,
     #[serde(default, deserialize_with = "present")]
     task_ids: Option<Vec<String>>,
+    /// Later words of the user, added below the stored ones, which never change.
+    #[serde(default, deserialize_with = "present")]
+    add_words: Option<String>,
 }
 
 impl Database {
@@ -80,7 +83,8 @@ impl Database {
             patch.project.is_some()
                 || patch.fulfillment.is_some()
                 || patch.evidence.is_some()
-                || patch.task_ids.is_some(),
+                || patch.task_ids.is_some()
+                || patch.add_words.is_some(),
             Invalid("empty request patch".into())
         );
         self.write_request(id, None, patch).await
@@ -122,6 +126,12 @@ impl Database {
                 Invalid(format!("invalid fulfillment: {value}"))
             );
         }
+        if let Some(words) = &patch.add_words {
+            ensure!(
+                !words.trim().is_empty(),
+                Invalid("add_words is empty".into())
+            );
+        }
         let conn = self.conn.clone();
         tokio::task::spawn_blocking(move || {
             let mut c = conn.lock().unwrap();
@@ -135,8 +145,15 @@ impl Database {
             }
             let changed = tx.execute(
                 "UPDATE requests SET fulfillment = COALESCE(?2, fulfillment),
-                 evidence = COALESCE(?3, evidence), project = COALESCE(?4, project) WHERE id = ?1",
-                params![id, patch.fulfillment, patch.evidence, patch.project],
+                 evidence = COALESCE(?3, evidence), project = COALESCE(?4, project),
+                 description = description || COALESCE(char(10, 10) || ?5, '') WHERE id = ?1",
+                params![
+                    id,
+                    patch.fulfillment,
+                    patch.evidence,
+                    patch.project,
+                    patch.add_words
+                ],
             )?;
             ensure!(changed == 1, NotFound(format!("request {id} not found")));
             if let Some(ids) = patch.task_ids {
