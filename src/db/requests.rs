@@ -132,7 +132,7 @@ fn replace_links(conn: &Connection, request_id: &str, ids: &[String]) -> Result<
          SELECT ?1, id, ?3 FROM tasks WHERE id = ?2",
     )?;
     let mut seen = HashSet::new();
-    for (position, id) in ids.iter().enumerate() {
+    for (position, id) in (0_i64..).zip(ids) {
         ensure!(seen.insert(id), Invalid(format!("duplicate task: {id}")));
         let linked = insert.execute(params![request_id, id, position])?;
         ensure!(linked == 1, Invalid(format!("unknown task: {id}")));
