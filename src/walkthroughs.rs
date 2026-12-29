@@ -236,7 +236,8 @@ impl Database {
             .await?
     }
 
-    /// Stores the user's answer to one step. Its event carries the words, so a watcher needs no second request.
+    /// Stores the user's answer to one step. A client can repeat it after a lost response: an equal newest answer is not added again.
+    /// Its event carries the words, so a watcher needs no second request.
     pub async fn answer_step(
         &self,
         task_id: &str,
@@ -252,11 +253,19 @@ impl Database {
         tokio::task::spawn_blocking(move || {
             let mut c = conn.lock().unwrap();
             let tx = c.transaction()?;
-            let step = read_walkthrough(&tx, &task_id)?
+            let current = read_walkthrough(&tx, &task_id)?;
+            let step = current
                 .steps
-                .into_iter()
+                .iter()
                 .find(|step| step.id == answer.step_id)
+                .cloned()
                 .ok_or_else(|| NotFound(format!("no step {:?} on {task_id}", answer.step_id)))?;
+            let newest = current.answers.iter().rfind(|old| old.step.id == step.id);
+            if newest.is_some_and(|old| {
+                old.step == step && old.verdict == answer.verdict && old.note == answer.note
+            }) {
+                return Ok(current);
+            }
             tx.execute(
                 "INSERT INTO walkthrough_answers (task_id, step, verdict, note, actor, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

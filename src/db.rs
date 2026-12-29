@@ -386,6 +386,9 @@ const SCHEMA: &str = "
         task_id TEXT PRIMARY KEY REFERENCES tasks(id), steps TEXT NOT NULL,
         actor TEXT NOT NULL, updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS walkthrough_asks (
+        request_id TEXT PRIMARY KEY REFERENCES requests(id), asked_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS walkthrough_answers (
         id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id),
         step TEXT NOT NULL, verdict TEXT NOT NULL, note TEXT NOT NULL,

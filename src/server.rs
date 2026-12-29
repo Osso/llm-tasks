@@ -96,6 +96,7 @@ fn api(state: AppState) -> Router {
         .route("/events", get(events_after))
         .route("/requests", get(list_requests).post(create_request))
         .route("/requests/{id}", patch(update_request))
+        .route("/requests/{id}/walkthrough/ask", post(ask_for_walkthrough))
         .route("/tasks", post(create_task).get(list_tasks))
         .route("/tasks/claim", post(claim_next))
         .route("/tasks/ready", get(ready_tasks))
@@ -326,6 +327,13 @@ async fn update_request(
     Json(body): Json<RequestPatch>,
 ) -> Response {
     result_response(state.db.update_request(id, body).await, StatusCode::OK)
+}
+
+async fn ask_for_walkthrough(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    result_response(state.db.ask_for_walkthrough(id).await, StatusCode::OK)
 }
 
 #[derive(Deserialize)]

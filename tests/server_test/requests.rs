@@ -37,7 +37,7 @@ async fn original_words_and_review_survive_reopen_outside_ready_queue() {
     let item = format!("{url}/{id}");
     assert_eq!(
         record,
-        json!({"id":id,"project":"test","title":"Export","description":original()["description"],"fulfillment":"not_checked","evidence":"","task_ids":[],"walkthroughs":[]})
+        json!({"id":id,"project":"test","title":"Export","description":original()["description"],"fulfillment":"not_checked","evidence":"","task_ids":[],"walkthroughs":[],"walkthrough_asked_at":null})
     );
     assert_eq!(
         api(
@@ -124,6 +124,7 @@ async fn shared_task_evidence_and_atomic_link_replacement() {
     let first = api(&client, Method::POST, &url, body.clone(), 201).await;
     body["id"] = first["id"].clone();
     body["walkthroughs"] = json!([]);
+    body["walkthrough_asked_at"] = Value::Null;
     assert_eq!(first, body);
     let mut second = api(&client, Method::POST, &url, original(), 201).await;
     let item = format!("{url}/{}", second["id"].as_str().unwrap());

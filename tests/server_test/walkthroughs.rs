@@ -47,7 +47,9 @@ async fn walkthrough_keeps_answers_with_the_step_the_user_saw() {
     let answers = format!("{url}/answers");
     let change =
         json!({"step_id":"menu", "verdict":"change", "note":"Show the number of characters"});
-    api(&client, Method::POST, &answers, change, 201).await;
+    let first = api(&client, Method::POST, &answers, change.clone(), 201).await;
+    let repeated = api(&client, Method::POST, &answers, change, 201).await;
+    assert_eq!(repeated, first);
     let right = json!({"step_id":"survival", "verdict":"right"});
     api(&client, Method::POST, &answers, right, 201).await;
 
@@ -99,6 +101,31 @@ async fn walkthrough_keeps_answers_with_the_step_the_user_saw() {
             (json!("survival"), json!("right: ")),
         ]
     );
+}
+
+#[tokio::test]
+async fn repeated_ask_for_a_walkthrough_keeps_the_first_time() {
+    let (base, client, dir) = start_server().await;
+    let requests = format!("{base}/requests");
+    let request = json!({"project":"test", "title":"Mode", "description":"my words"});
+    let request = api(&client, Method::POST, &requests, request, 201).await;
+    let ask = format!(
+        "{requests}/{}/walkthrough/ask",
+        request["id"].as_str().unwrap()
+    );
+    api(&client, Method::POST, &ask, Value::Null, 200).await;
+    let conn = rusqlite::Connection::open(dir.path().join("tasks.db")).unwrap();
+    let earlier = "2026-01-02T03:04:05Z";
+    conn.execute("UPDATE walkthrough_asks SET asked_at = ?1", [earlier])
+        .unwrap();
+
+    let repeated = api(&client, Method::POST, &ask, Value::Null, 200).await;
+    assert_eq!(repeated["walkthrough_asked_at"], earlier);
+    let listed = api(&client, Method::GET, &requests, Value::Null, 200).await;
+    assert_eq!(listed[0], repeated);
+
+    let unknown = format!("{requests}/req-0/walkthrough/ask");
+    api(&client, Method::POST, &unknown, Value::Null, 404).await;
 }
 
 #[tokio::test]

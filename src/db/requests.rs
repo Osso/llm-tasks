@@ -1,4 +1,4 @@
-use super::{Database, Invalid, NotFound, validate_project};
+use super::{Database, Invalid, NotFound, now_iso, validate_project};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -15,6 +15,8 @@ pub(crate) struct OriginalRequest {
     task_ids: Vec<String>,
     /// The linked tasks that have a walkthrough.
     walkthroughs: Vec<String>,
+    /// When the user first asked for a walkthrough.
+    walkthrough_asked_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -77,6 +79,24 @@ impl Database {
             Invalid("empty request patch".into())
         );
         self.write_request(id, None, patch).await
+    }
+
+    /// Safe to repeat: the first ask stays.
+    pub(crate) async fn ask_for_walkthrough(&self, id: String) -> Result<OriginalRequest> {
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let c = conn.lock().unwrap();
+            c.execute(
+                "INSERT INTO walkthrough_asks (request_id, asked_at)
+                 SELECT id, ?2 FROM requests WHERE id = ?1
+                 ON CONFLICT (request_id) DO NOTHING",
+                params![id, now_iso()],
+            )?;
+            query_requests(&c, Some(&id))?
+                .pop()
+                .ok_or_else(|| NotFound(format!("request {id} not found")).into())
+        })
+        .await?
     }
 
     async fn write_request(
@@ -145,7 +165,8 @@ fn replace_links(conn: &Connection, request_id: &str, ids: &[String]) -> Result<
 fn query_requests(conn: &Connection, id: Option<&str>) -> Result<Vec<OriginalRequest>> {
     let mut stmt = conn.prepare("SELECT r.id, r.project, r.title, r.description, r.fulfillment, r.evidence,
         (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks WHERE request_id = r.id),
-        (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks JOIN walkthroughs USING (task_id) WHERE request_id = r.id)
+        (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks JOIN walkthroughs USING (task_id) WHERE request_id = r.id),
+        (SELECT asked_at FROM walkthrough_asks WHERE request_id = r.id)
         FROM requests r WHERE ?1 IS NULL OR r.id = ?1 ORDER BY r.rowid")?;
     let mut rows = stmt.query([id])?;
     let mut records = Vec::new();
@@ -161,6 +182,7 @@ fn query_requests(conn: &Connection, id: Option<&str>) -> Result<Vec<OriginalReq
             evidence: row.get(5)?,
             task_ids: serde_json::from_str(&links)?,
             walkthroughs: serde_json::from_str(&walkthroughs)?,
+            walkthrough_asked_at: row.get(8)?,
         });
     }
     Ok(records)
