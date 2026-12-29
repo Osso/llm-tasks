@@ -26,6 +26,7 @@ use crate::attachments::{MAX_ATTACHMENT_BYTES, NewAttachment};
 use crate::db::requests::{NewRequest, RequestPatch};
 use crate::db::{Conflict, Database, Invalid, NotFound, TaskUpdates, now_iso};
 use crate::questions::{Answers, Question};
+use crate::walkthroughs::{NewAnswer, Step};
 
 #[derive(Clone)]
 struct AppState {
@@ -132,6 +133,11 @@ fn attachment_and_question_routes() -> Router<AppState> {
             get(list_questions).post(ask_questions),
         )
         .route("/questions/{id}/answer", post(answer_questions))
+        .route(
+            "/tasks/{id}/walkthrough",
+            get(get_walkthrough).put(set_walkthrough),
+        )
+        .route("/tasks/{id}/walkthrough/answers", post(answer_step))
 }
 
 pub fn load_tokens(path: &Path) -> anyhow::Result<Vec<String>> {
@@ -647,6 +653,33 @@ async fn get_attachment(State(state): State<AppState>, AxumPath(id): AxumPath<i6
         .headers_mut()
         .insert("x-lt-attachment", header(ascii_json(&attachment)));
     response
+}
+
+async fn get_walkthrough(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    result_response(state.db.get_walkthrough(&id).await, StatusCode::OK)
+}
+
+async fn set_walkthrough(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
+    Json(steps): Json<Vec<Step>>,
+) -> Response {
+    let saved = state.db.set_walkthrough(&id, steps, actor(&headers)).await;
+    result_response(saved, StatusCode::OK)
+}
+
+async fn answer_step(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
+    Json(answer): Json<NewAnswer>,
+) -> Response {
+    let saved = state.db.answer_step(&id, answer, actor(&headers)).await;
+    result_response(saved, StatusCode::CREATED)
 }
 
 #[derive(Deserialize)]

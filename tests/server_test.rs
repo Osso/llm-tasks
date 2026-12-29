@@ -428,3 +428,6 @@ mod api_and_dashboard;
 
 #[path = "server_test/requests.rs"]
 mod requests;
+
+#[path = "server_test/walkthroughs.rs"]
+mod walkthroughs;

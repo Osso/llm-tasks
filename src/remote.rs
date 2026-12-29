@@ -9,6 +9,7 @@ use crate::attachments::{Attachment, NewAttachment};
 use crate::db::{Comment, Conflict, Dependency, Event, Invalid, NotFound, Task, TaskUpdates};
 use crate::questions::{Answers, Question, QuestionSet};
 use crate::store::TaskStore;
+use crate::walkthroughs::{Step, Walkthrough};
 
 pub struct HttpStore {
     client: reqwest::Client,
@@ -418,5 +419,21 @@ impl TaskStore for HttpStore {
             Some(AnswerQuestions { answers }),
         )
         .await
+    }
+
+    async fn set_walkthrough(
+        &self,
+        task_id: &str,
+        steps: Vec<Step>,
+        actor: &str,
+    ) -> Result<Walkthrough> {
+        let path = format!("tasks/{}/walkthrough", segment(task_id));
+        self.send(Method::PUT, &path, Some(actor), Some(steps))
+            .await
+    }
+
+    async fn get_walkthrough(&self, task_id: &str) -> Result<Walkthrough> {
+        self.fetch(&format!("tasks/{}/walkthrough", segment(task_id)))
+            .await
     }
 }

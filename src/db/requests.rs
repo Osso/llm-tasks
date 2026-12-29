@@ -13,6 +13,8 @@ pub(crate) struct OriginalRequest {
     fulfillment: String,
     evidence: String,
     task_ids: Vec<String>,
+    /// The linked tasks that have a walkthrough.
+    walkthroughs: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -142,12 +144,14 @@ fn replace_links(conn: &Connection, request_id: &str, ids: &[String]) -> Result<
 
 fn query_requests(conn: &Connection, id: Option<&str>) -> Result<Vec<OriginalRequest>> {
     let mut stmt = conn.prepare("SELECT r.id, r.project, r.title, r.description, r.fulfillment, r.evidence,
-        (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks WHERE request_id = r.id)
+        (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks WHERE request_id = r.id),
+        (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks JOIN walkthroughs USING (task_id) WHERE request_id = r.id)
         FROM requests r WHERE ?1 IS NULL OR r.id = ?1 ORDER BY r.rowid")?;
     let mut rows = stmt.query([id])?;
     let mut records = Vec::new();
     while let Some(row) = rows.next()? {
         let links: String = row.get(6)?;
+        let walkthroughs: String = row.get(7)?;
         records.push(OriginalRequest {
             id: row.get(0)?,
             project: row.get(1)?,
@@ -156,6 +160,7 @@ fn query_requests(conn: &Connection, id: Option<&str>) -> Result<Vec<OriginalReq
             fulfillment: row.get(4)?,
             evidence: row.get(5)?,
             task_ids: serde_json::from_str(&links)?,
+            walkthroughs: serde_json::from_str(&walkthroughs)?,
         });
     }
     Ok(records)

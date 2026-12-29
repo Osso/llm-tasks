@@ -5,7 +5,7 @@ fn original() -> Value {
     json!({"project":"test", "title":"Export", "description":"  Keep my words.\nExactly!  "})
 }
 
-async fn api(
+pub(super) async fn api(
     client: &reqwest::Client,
     method: Method,
     url: &str,
@@ -37,7 +37,7 @@ async fn original_words_and_review_survive_reopen_outside_ready_queue() {
     let item = format!("{url}/{id}");
     assert_eq!(
         record,
-        json!({"id":id,"project":"test","title":"Export","description":original()["description"],"fulfillment":"not_checked","evidence":"","task_ids":[]})
+        json!({"id":id,"project":"test","title":"Export","description":original()["description"],"fulfillment":"not_checked","evidence":"","task_ids":[],"walkthroughs":[]})
     );
     assert_eq!(
         api(
@@ -123,6 +123,7 @@ async fn shared_task_evidence_and_atomic_link_replacement() {
     body["fulfillment"] = json!("partial");
     let first = api(&client, Method::POST, &url, body.clone(), 201).await;
     body["id"] = first["id"].clone();
+    body["walkthroughs"] = json!([]);
     assert_eq!(first, body);
     let mut second = api(&client, Method::POST, &url, original(), 201).await;
     let item = format!("{url}/{}", second["id"].as_str().unwrap());

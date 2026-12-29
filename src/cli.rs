@@ -176,6 +176,17 @@ pub enum Command {
         output: Option<PathBuf>,
     },
 
+    /// Show a task's walkthrough and the user's answers as JSON, or replace its steps
+    Walkthrough {
+        /// Task ID
+        id: String,
+        /// JSON array of steps, or - for stdin. Attach the pictures first:
+        /// [{"id","title","kind":"picture|drawing|not_shown","question","note"?,"attachment_id"?,
+        /// "areas"?:[{"label","x","y","width","height","to"}]}]; areas in fractions of the picture
+        #[arg(long)]
+        steps: Option<String>,
+    },
+
     /// Ask structured questions on a task; it is not ready until they are answered
     Ask {
         /// Task ID

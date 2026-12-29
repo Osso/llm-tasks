@@ -6,3 +6,4 @@ pub mod questions;
 pub mod remote;
 pub mod server;
 pub mod store;
+pub mod walkthroughs;

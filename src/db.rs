@@ -261,6 +261,11 @@ impl Database {
                 params![&id],
             )?;
             c.execute(
+                "DELETE FROM walkthrough_answers WHERE task_id = ?1",
+                params![&id],
+            )?;
+            c.execute("DELETE FROM walkthroughs WHERE task_id = ?1", params![&id])?;
+            c.execute(
                 "DELETE FROM dependencies WHERE task_id = ?1 OR depends_on = ?1",
                 params![&id],
             )?;
@@ -376,6 +381,15 @@ const SCHEMA: &str = "
         id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id),
         actor TEXT NOT NULL, questions TEXT NOT NULL, answers TEXT, answered_by TEXT,
         created_at TEXT NOT NULL, answered_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS walkthroughs (
+        task_id TEXT PRIMARY KEY REFERENCES tasks(id), steps TEXT NOT NULL,
+        actor TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS walkthrough_answers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id),
+        step TEXT NOT NULL, verdict TEXT NOT NULL, note TEXT NOT NULL,
+        actor TEXT NOT NULL, created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS comments (
         id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id),

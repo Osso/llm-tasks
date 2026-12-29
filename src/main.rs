@@ -176,6 +176,19 @@ async fn handle_task_details(
             })?
         }
         Command::Attachment { id, output } => cmd_attachment(context.db, id, output).await?,
+        Command::Walkthrough { id, steps } => {
+            let walkthrough = match steps {
+                Some(steps) => {
+                    let steps = serde_json::from_str(&read_arg(&steps)?)?;
+                    context
+                        .db
+                        .set_walkthrough(&id, steps, context.actor)
+                        .await?
+                }
+                None => context.db.get_walkthrough(&id).await?,
+            };
+            println!("{}", serde_json::to_string_pretty(&walkthrough)?);
+        }
         command => return handle_question_command(command, context).await,
     }
     Ok(())

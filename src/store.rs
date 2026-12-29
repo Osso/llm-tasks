@@ -9,6 +9,7 @@ use anyhow::Result;
 use crate::attachments::{Attachment, NewAttachment};
 use crate::db::{Comment, Database, Dependency, Event, Task, TaskUpdates};
 use crate::questions::{Answers, Question, QuestionSet};
+use crate::walkthroughs::{Step, Walkthrough};
 
 pub trait TaskStore {
     fn create_task(
@@ -105,6 +106,13 @@ pub trait TaskStore {
         answers: Answers,
         actor: &str,
     ) -> impl Future<Output = Result<()>> + Send;
+    fn set_walkthrough(
+        &self,
+        task_id: &str,
+        steps: Vec<Step>,
+        actor: &str,
+    ) -> impl Future<Output = Result<Walkthrough>> + Send;
+    fn get_walkthrough(&self, task_id: &str) -> impl Future<Output = Result<Walkthrough>> + Send;
 }
 
 impl TaskStore for Database {
@@ -216,5 +224,18 @@ impl TaskStore for Database {
 
     async fn answer_questions(&self, id: i64, answers: Answers, actor: &str) -> Result<()> {
         Database::answer_questions(self, id, answers, actor).await
+    }
+
+    async fn set_walkthrough(
+        &self,
+        task_id: &str,
+        steps: Vec<Step>,
+        actor: &str,
+    ) -> Result<Walkthrough> {
+        Database::set_walkthrough(self, task_id, steps, actor).await
+    }
+
+    async fn get_walkthrough(&self, task_id: &str) -> Result<Walkthrough> {
+        Database::get_walkthrough(self, task_id).await
     }
 }
