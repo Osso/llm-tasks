@@ -48,9 +48,9 @@ private CA: set `SSL_CERT_FILE=/etc/ssl/osso/nas-ca.pem` for the `lt` command.
 
 `lt serve --ui-addr <ip:port>` adds a second listener with a web dashboard
 (`ui/index.html`, compiled into the binary) and the same API without bearer auth.
-Bind it only to an address the network already restricts. Production binds it to
-the droplet's home-WireGuard address, `http://192.168.5.4:8096/`; the home router
-allows only aso to reach it. The dashboard sends actor `web`.
+Bind it only to an address the network already restricts. Production serves it as
+`https://tasks-ui.localdomain`, for aso only; the firewall of aso blocks agents from it.
+The dashboard sends actor `web`.
 
 Select **Requests** (`/#requests`) to record the original words, link implementation tasks and review evidence. From a task description, select **New linked request** to include that task. Expand a linked result to inspect the evidence, open a related task or select **Correct result**. Corrections change the fulfillment, evidence or links, not the original words. Closing a task never fulfills a request. No review is required to claim or close work.
 
