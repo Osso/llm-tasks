@@ -425,3 +425,6 @@ async fn claim_by_id_requires_the_task_project() {
 
 #[path = "server_test/api_and_dashboard.rs"]
 mod api_and_dashboard;
+
+#[path = "server_test/requests.rs"]
+mod requests;

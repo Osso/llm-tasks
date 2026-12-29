@@ -1,0 +1,162 @@
+use super::{Database, Invalid, NotFound, validate_project};
+use anyhow::{Result, ensure};
+use rusqlite::{Connection, TransactionBehavior, params};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashSet;
+
+#[derive(Serialize)]
+pub(crate) struct OriginalRequest {
+    id: String,
+    project: String,
+    title: String,
+    description: String,
+    fulfillment: String,
+    evidence: String,
+    task_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NewRequest {
+    project: String,
+    title: String,
+    description: String,
+    #[serde(flatten)]
+    review: RequestPatch,
+}
+
+// An omitted field keeps its value; explicit null is not a valid replacement.
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RequestPatch {
+    #[serde(default, deserialize_with = "present")]
+    fulfillment: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    evidence: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    task_ids: Option<Vec<String>>,
+}
+
+impl Database {
+    pub(crate) async fn list_requests(&self) -> Result<Vec<OriginalRequest>> {
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || query_requests(&conn.lock().unwrap(), None)).await?
+    }
+
+    pub(crate) async fn create_request(&self, body: NewRequest) -> Result<OriginalRequest> {
+        validate_project(&body.project)?;
+        ensure!(
+            !body.title.trim().is_empty(),
+            Invalid("title is required".into())
+        );
+        ensure!(
+            !body.description.trim().is_empty(),
+            Invalid("description is required".into())
+        );
+        let id = format!("req-{:032x}", rand::random::<u128>());
+        self.write_request(
+            id,
+            Some((body.project, body.title, body.description)),
+            body.review,
+        )
+        .await
+    }
+
+    pub(crate) async fn update_request(
+        &self,
+        id: String,
+        patch: RequestPatch,
+    ) -> Result<OriginalRequest> {
+        ensure!(
+            patch.fulfillment.is_some() || patch.evidence.is_some() || patch.task_ids.is_some(),
+            Invalid("empty request patch".into())
+        );
+        self.write_request(id, None, patch).await
+    }
+
+    async fn write_request(
+        &self,
+        id: String,
+        original: Option<(String, String, String)>,
+        patch: RequestPatch,
+    ) -> Result<OriginalRequest> {
+        if let Some(value) = patch.fulfillment.as_deref() {
+            ensure!(
+                matches!(
+                    value,
+                    "not_checked" | "partial" | "fulfilled" | "missing" | "dropped"
+                ),
+                Invalid(format!("invalid fulfillment: {value}"))
+            );
+        }
+        let conn = self.conn.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut c = conn.lock().unwrap();
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            if let Some((project, title, description)) = original {
+                tx.execute(
+                    "INSERT INTO requests (id, project, title, description)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![id, project, title, description],
+                )?;
+            }
+            let changed = tx.execute(
+                "UPDATE requests SET fulfillment = COALESCE(?2, fulfillment),
+                 evidence = COALESCE(?3, evidence) WHERE id = ?1",
+                params![id, patch.fulfillment, patch.evidence],
+            )?;
+            ensure!(changed == 1, NotFound(format!("request {id} not found")));
+            if let Some(ids) = patch.task_ids {
+                replace_links(&tx, &id, &ids)?;
+            }
+            let record = query_requests(&tx, Some(&id))?
+                .pop()
+                .ok_or_else(|| anyhow::anyhow!("cannot read saved request {id}"))?;
+            tx.commit()?;
+            Ok(record)
+        })
+        .await?
+    }
+}
+
+fn replace_links(conn: &Connection, request_id: &str, ids: &[String]) -> Result<()> {
+    conn.execute(
+        "DELETE FROM request_tasks WHERE request_id = ?1",
+        [request_id],
+    )?;
+    let mut insert = conn.prepare(
+        "INSERT INTO request_tasks (request_id, task_id, position)
+         SELECT ?1, id, ?3 FROM tasks WHERE id = ?2",
+    )?;
+    let mut seen = HashSet::new();
+    for (position, id) in ids.iter().enumerate() {
+        ensure!(seen.insert(id), Invalid(format!("duplicate task: {id}")));
+        let linked = insert.execute(params![request_id, id, position])?;
+        ensure!(linked == 1, Invalid(format!("unknown task: {id}")));
+    }
+    Ok(())
+}
+
+fn query_requests(conn: &Connection, id: Option<&str>) -> Result<Vec<OriginalRequest>> {
+    let mut stmt = conn.prepare("SELECT r.id, r.project, r.title, r.description, r.fulfillment, r.evidence,
+        (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks WHERE request_id = r.id)
+        FROM requests r WHERE ?1 IS NULL OR r.id = ?1 ORDER BY r.rowid")?;
+    let mut rows = stmt.query([id])?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next()? {
+        let links: String = row.get(6)?;
+        records.push(OriginalRequest {
+            id: row.get(0)?,
+            project: row.get(1)?,
+            title: row.get(2)?,
+            description: row.get(3)?,
+            fulfillment: row.get(4)?,
+            evidence: row.get(5)?,
+            task_ids: serde_json::from_str(&links)?,
+        });
+    }
+    Ok(records)
+}

@@ -17,12 +17,13 @@ use axum::{
     },
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::attachments::{MAX_ATTACHMENT_BYTES, NewAttachment};
+use crate::db::requests::{NewRequest, RequestPatch};
 use crate::db::{Conflict, Database, Invalid, NotFound, TaskUpdates, now_iso};
 use crate::questions::{Answers, Question};
 
@@ -92,6 +93,8 @@ fn api(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/rules", get(rules))
         .route("/events", get(events_after))
+        .route("/requests", get(list_requests).post(create_request))
+        .route("/requests/{id}", patch(update_request))
         .route("/tasks", post(create_task).get(list_tasks))
         .route("/tasks/claim", post(claim_next))
         .route("/tasks/ready", get(ready_tasks))
@@ -271,6 +274,22 @@ async fn rules(State(state): State<AppState>) -> Response {
         Ok(text) => ([("content-type", "text/markdown; charset=utf-8")], text).into_response(),
         Err(error) => error_response(anyhow::anyhow!("reading rules file: {error}")),
     }
+}
+
+async fn list_requests(State(state): State<AppState>) -> Response {
+    result_response(state.db.list_requests().await, StatusCode::OK)
+}
+
+async fn create_request(State(state): State<AppState>, Json(body): Json<NewRequest>) -> Response {
+    result_response(state.db.create_request(body).await, StatusCode::CREATED)
+}
+
+async fn update_request(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(body): Json<RequestPatch>,
+) -> Response {
+    result_response(state.db.update_request(id, body).await, StatusCode::OK)
 }
 
 #[derive(Deserialize)]

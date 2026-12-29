@@ -149,6 +149,7 @@ pub struct Event {
     pub timestamp: String,
 }
 
+pub(crate) mod requests;
 mod task_operations;
 
 impl Database {
@@ -345,6 +346,15 @@ const SCHEMA: &str = "
         status TEXT NOT NULL DEFAULT 'pending', priority INTEGER NOT NULL DEFAULT 0,
         assignee TEXT, target_branch TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         due_at TEXT, delivered_at TEXT, project TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS requests (
+        id TEXT PRIMARY KEY, project TEXT NOT NULL, title TEXT NOT NULL, description TEXT NOT NULL,
+        fulfillment TEXT NOT NULL DEFAULT 'not_checked', evidence TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS request_tasks (
+        request_id TEXT NOT NULL REFERENCES requests(id),
+        task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL, PRIMARY KEY (request_id, task_id)
     );
     CREATE TABLE IF NOT EXISTS dependencies (
         task_id TEXT NOT NULL REFERENCES tasks(id),
