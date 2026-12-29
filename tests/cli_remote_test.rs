@@ -11,7 +11,7 @@ const TOKEN: &str = "test-token-1";
 struct Server {
     child: Child,
     url: String,
-    _dir: TempDir,
+    dir: TempDir,
 }
 
 impl Drop for Server {
@@ -34,11 +34,7 @@ async fn start_server() -> Server {
     let url = format!("http://127.0.0.1:{port}");
     for _ in 0..100 {
         if reqwest::get(format!("{url}/healthz")).await.is_ok() {
-            return Server {
-                child,
-                url,
-                _dir: dir,
-            };
+            return Server { child, url, dir };
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -58,6 +54,7 @@ fn spawn_server(dir: &TempDir, tokens: &std::path::Path, port: u16) -> Child {
             "--token-file",
         ])
         .arg(tokens)
+        .stderr(std::fs::File::create(dir.path().join("stderr.log")).unwrap())
         .spawn()
         .unwrap()
 }
@@ -251,4 +248,54 @@ async fn update_reassigns_and_releases_a_claimed_task() {
     assert!(stdout(&lt(&server, TOKEN, "worker-b", &["ready"])).contains(&id));
     assert!(stdout(&lt(&server, TOKEN, "worker-b", &["claim", &id])).contains("Claimed"));
     assert_eq!(assignee(&server, &id), "worker-b");
+}
+
+/// Takes the first `count` of the 65,536 possible task IDs.
+fn occupy_task_ids(server: &Server, count: u32) {
+    rusqlite::Connection::open(server.dir.path().join("tasks.db"))
+        .unwrap()
+        .execute(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?1)
+             INSERT INTO tasks (id, title, created_at, updated_at, project)
+             SELECT printf('lt-%04x', i), 'occupied', 'a', 'a', 'test' FROM n",
+            [count],
+        )
+        .unwrap();
+}
+
+/// With 1/8 of the IDs taken, 100 creates without a retry pass once in 600,000 runs,
+/// and with ten attempts fail once in 10,000,000.
+#[tokio::test]
+async fn create_picks_another_id_when_the_generated_one_is_taken() {
+    let server = start_server().await;
+    occupy_task_ids(&server, 0x2000);
+
+    let ids: std::collections::HashSet<String> = (0..100)
+        .map(|n| create_task(&server, &format!("New task {n}")))
+        .collect();
+
+    assert_eq!(ids.len(), 100);
+    assert!(ids.iter().all(|id| id.as_str() >= "lt-2000"), "{ids:?}");
+}
+
+#[tokio::test]
+async fn server_error_logs_one_line_without_task_text_or_token() {
+    let server = start_server().await;
+    occupy_task_ids(&server, 0x10000);
+
+    let failed = lt(&server, TOKEN, "planner", &["create", "Private title"]);
+    assert!(!failed.status.success());
+    let missing = lt(&server, TOKEN, "planner", &["show", "lt-none"]);
+    assert!(!missing.status.success());
+
+    let log = std::fs::read_to_string(server.dir.path().join("stderr.log")).unwrap();
+    let errors: Vec<&str> = log.lines().filter(|line| line.contains("error=")).collect();
+    assert_eq!(
+        errors,
+        [r#"500 POST /tasks actor="planner" error="no free task ID after 10 attempts""#]
+    );
+    assert!(
+        !log.contains("Private title") && !log.contains(TOKEN),
+        "{log}"
+    );
 }

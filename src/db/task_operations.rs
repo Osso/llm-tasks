@@ -1,5 +1,7 @@
 use super::*;
 
+const TASK_ID_ATTEMPTS: usize = 10;
+
 impl Database {
     pub async fn open(path: &std::path::Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
@@ -41,23 +43,25 @@ impl Database {
         target_branch: Option<&str>,
     ) -> Result<Task> {
         validate_project(project)?;
-        let id = id::generate();
         let now = now_iso();
         let project = project.to_string();
         let conn = self.conn.clone();
-        let id2 = id.clone();
         let title = title.to_string();
         let desc = desc.map(|s| s.to_string());
         let actor = actor.to_string();
         let target_branch = target_branch.map(|s| s.to_string());
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let c = conn.lock().unwrap();
-            c.execute(
-                "INSERT INTO tasks (id, title, description, status, priority, assignee, target_branch, created_at, updated_at, project) VALUES (?1, ?2, ?3, 'pending', ?4, NULL, ?5, ?6, ?6, ?7)",
-                params![&id2, &title, desc.as_deref().unwrap_or(""), priority, target_branch.as_deref(), &now, &project],
-            )?;
-            record_event(&c, &id2, &actor, "created", None, None, None)?;
-            Ok(())
+        let id = tokio::task::spawn_blocking(move || -> Result<String> {
+            let mut c = conn.lock().unwrap();
+            let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let id = insert_with_free_id(|id| {
+                tx.execute(
+                    "INSERT INTO tasks (id, title, description, status, priority, assignee, target_branch, created_at, updated_at, project) VALUES (?1, ?2, ?3, 'pending', ?4, NULL, ?5, ?6, ?6, ?7) ON CONFLICT(id) DO NOTHING",
+                    params![id, &title, desc.as_deref().unwrap_or(""), priority, target_branch.as_deref(), &now, &project],
+                )
+            })?;
+            record_event(&tx, &id, &actor, "created", None, None, None)?;
+            tx.commit()?;
+            Ok(id)
         })
         .await??;
         self.get_task(&id).await
@@ -293,4 +297,15 @@ fn claimable_task(conn: &Connection, id: &str, project: &str) -> Result<(String,
         .into());
     }
     Ok((status, assignee))
+}
+
+/// Calls `insert` with new task IDs until it stores a row; a taken ID stores none.
+fn insert_with_free_id(insert: impl Fn(&str) -> rusqlite::Result<usize>) -> Result<String> {
+    for _ in 0..TASK_ID_ATTEMPTS {
+        let id = id::generate();
+        if insert(&id)? == 1 {
+            return Ok(id);
+        }
+    }
+    anyhow::bail!("no free task ID after {TASK_ID_ATTEMPTS} attempts")
 }

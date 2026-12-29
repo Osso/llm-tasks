@@ -10,7 +10,7 @@ use axum::{
     Json, Router,
     body::Body,
     body::Bytes,
-    extract::{DefaultBodyLimit, Path as AxumPath, Query, State},
+    extract::{DefaultBodyLimit, MatchedPath, Path as AxumPath, Query, State},
     http::{
         HeaderMap, HeaderValue, Request, StatusCode,
         header::{AUTHORIZATION, CONTENT_DISPOSITION, CONTENT_TYPE},
@@ -114,6 +114,7 @@ fn api(state: AppState) -> Router {
         .route("/tasks/{id}/comments", get(get_comments).post(add_comment))
         .route("/tasks/{id}/events", get(get_events))
         .merge(attachment_and_question_routes())
+        .route_layer(middleware::from_fn(log_server_error))
         .with_state(state)
 }
 
@@ -234,6 +235,30 @@ fn actor(headers: &HeaderMap) -> &str {
         .unwrap_or("unknown")
 }
 
+/// Error text of a 5xx response, for `log_server_error`.
+#[derive(Clone)]
+struct ServerError(String);
+
+/// One stderr line per 5xx response. It names the route pattern, not the path or
+/// query, so no task text, names or tokens reach the log.
+async fn log_server_error(route: MatchedPath, request: Request<Body>, next: Next) -> Response {
+    let method = request.method().clone();
+    let actor = actor(request.headers()).to_owned();
+    let response = next.run(request).await;
+    if response.status().is_server_error() {
+        let error = response
+            .extensions()
+            .get::<ServerError>()
+            .map_or("no error text", |error| error.0.as_str());
+        eprintln!(
+            "{} {method} {} actor={actor:?} error={error:?}",
+            response.status().as_u16(),
+            route.as_str(),
+        );
+    }
+    response
+}
+
 fn result_response<T: serde::Serialize>(result: anyhow::Result<T>, status: StatusCode) -> Response {
     match result {
         Ok(value) => (status, Json(value)).into_response(),
@@ -258,7 +283,12 @@ fn error_response(error: anyhow::Error) -> Response {
     } else {
         StatusCode::INTERNAL_SERVER_ERROR
     };
-    (status, Json(json!({"error": error.to_string()}))).into_response()
+    let text = error.to_string();
+    let mut response = (status, Json(json!({"error": text}))).into_response();
+    if status.is_server_error() {
+        response.extensions_mut().insert(ServerError(text));
+    }
+    response
 }
 
 async fn healthz() -> &'static str {
