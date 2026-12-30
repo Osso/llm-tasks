@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -468,21 +469,67 @@ async fn api_calls_a_route_and_stays_on_the_shared_server() {
     }
 }
 
+/// A server that gives `reply` to every request and counts the requests.
+fn answer_with(reply: &'static str) -> (String, Arc<AtomicU32>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let count = Arc::new(AtomicU32::new(0));
+    let requests = count.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            requests.fetch_add(1, Ordering::SeqCst);
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    (url, count)
+}
+
 #[tokio::test]
 async fn api_shows_retry_after_before_the_message() {
     let mut server = start_server().await;
-    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    server.url = format!("http://{}", busy.local_addr().unwrap());
-    std::thread::spawn(move || {
-        let (mut stream, _) = busy.accept().unwrap();
-        let _ = stream.read(&mut [0; 4096]).unwrap();
-        let reply = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy";
-        stream.write_all(reply.as_bytes()).unwrap();
-    });
+    (server.url, _) = answer_with(
+        "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy",
+    );
     let output = lt(&server, TOKEN, "panel", &["api", "GET", "/tasks"]);
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&output.stderr).trim_end(),
         "Error: HTTP 503 Service Unavailable (Retry-After: 5): busy"
     );
+}
+
+#[tokio::test]
+async fn api_sends_a_post_once_and_marks_a_missing_answer() {
+    const POST: [&str; 5] = ["api", "POST", "/requests", "--data", "{}"];
+    const NO_ANSWER: &str = "Error: no complete answer from the server";
+    let mut server = start_server().await;
+    for (reply, code, message) in [
+        ("", 4, NO_ANSWER),
+        (
+            "HTTP/1.1 201 Created\r\nContent-Length: 9\r\n\r\n{",
+            4,
+            NO_ANSWER,
+        ),
+        (
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: /again\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            1,
+            "Error: HTTP 307 Temporary Redirect: ",
+        ),
+    ] {
+        let (url, count) = answer_with(reply);
+        server.url = url;
+        let output = lt(&server, TOKEN, "panel", &POST);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(code), "{stderr}");
+        assert!(stderr.starts_with(message), "{stderr}");
+        assert!(output.stdout.is_empty());
+        assert_eq!(count.load(Ordering::SeqCst), 1, "{reply}");
+    }
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.url = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let output = lt(&server, TOKEN, "panel", &["api", "GET", "/tasks"]);
+    assert_eq!(output.status.code(), Some(4));
 }

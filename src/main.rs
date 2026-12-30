@@ -2,7 +2,7 @@ use llm_tasks::attachments::{NewAttachment, guess_mime_type};
 use llm_tasks::cli::{Cli, Command, DepCommand};
 use llm_tasks::db::{Conflict, Database, Dependency, Event, Task, TaskUpdates, normalize_due_at};
 use llm_tasks::questions::QuestionSet;
-use llm_tasks::remote::HttpStore;
+use llm_tasks::remote::{HttpStore, NoAnswer};
 use llm_tasks::remote_config::read_remote_config;
 use llm_tasks::server;
 use llm_tasks::store::TaskStore;
@@ -16,6 +16,8 @@ struct CommandContext<'a, S> {
 
 /// The state of the task does not permit the change; a repeat cannot succeed.
 const EXIT_CONFLICT: u8 = 3;
+/// `lt api` got no complete answer from the server; a repeat can succeed.
+const EXIT_NO_ANSWER: u8 = 4;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -25,6 +27,8 @@ async fn main() -> ExitCode {
             eprintln!("Error: {error:?}");
             ExitCode::from(if error.is::<Conflict>() {
                 EXIT_CONFLICT
+            } else if error.is::<NoAnswer>() {
+                EXIT_NO_ANSWER
             } else {
                 1
             })

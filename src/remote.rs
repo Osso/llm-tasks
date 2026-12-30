@@ -13,6 +13,16 @@ use crate::remote_config::RemoteConfig;
 use crate::store::TaskStore;
 use crate::walkthroughs::{Step, Walkthrough};
 
+/// The server gave no complete answer: it is not known whether it handled the request.
+#[derive(Debug)]
+pub struct NoAnswer;
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no complete answer from the server")
+    }
+}
+
 pub struct HttpStore {
     client: reqwest::Client,
     base_url: Url,
@@ -58,7 +68,8 @@ impl HttpStore {
                 .header("Content-Type", "application/json")
                 .body(body);
         }
-        let response = request.send().await?;
+        let request = request.build()?;
+        let response = self.client.execute(request).await.context(NoAnswer)?;
         let status = response.status();
         let retry_after = response
             .headers()
@@ -66,7 +77,7 @@ impl HttpStore {
             .and_then(|value| value.to_str().ok())
             .map(|value| format!(" (Retry-After: {value})"))
             .unwrap_or_default();
-        let bytes = response.bytes().await?;
+        let bytes = response.bytes().await.context(NoAnswer)?;
         anyhow::ensure!(
             status.is_success(),
             "HTTP {status}{retry_after}: {}",
@@ -131,9 +142,11 @@ impl HttpStore {
 }
 
 /// Ignores the proxy variables, and with `ca_file` also `SSL_CERT_FILE`: both would let
-/// the caller read the token.
+/// the caller read the token. Follows no redirect: that would repeat a POST.
 fn http_client(ca_file: Option<&Path>) -> Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder().no_proxy();
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none());
     if let Some(path) = ca_file {
         let pem = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
         builder = builder.tls_built_in_root_certs(false);
