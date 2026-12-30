@@ -60,11 +60,16 @@ impl HttpStore {
         }
         let response = request.send().await?;
         let status = response.status();
+        let retry_after = response
+            .headers()
+            .get("Retry-After")
+            .and_then(|value| value.to_str().ok())
+            .map(|value| format!(" (Retry-After: {value})"))
+            .unwrap_or_default();
         let bytes = response.bytes().await?;
         anyhow::ensure!(
             status.is_success(),
-            "HTTP {}: {}",
-            status,
+            "HTTP {status}{retry_after}: {}",
             error_message(&bytes)
         );
         Ok(bytes.to_vec())

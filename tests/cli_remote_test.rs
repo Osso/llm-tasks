@@ -463,3 +463,22 @@ async fn api_calls_a_route_and_stays_on_the_shared_server() {
         assert_eq!(refused, std::io::ErrorKind::WouldBlock, "{path}");
     }
 }
+
+#[tokio::test]
+async fn api_shows_retry_after_before_the_message() {
+    let mut server = start_server().await;
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.url = format!("http://{}", busy.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = busy.accept().unwrap();
+        let _ = stream.read(&mut [0; 4096]).unwrap();
+        let reply = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy";
+        stream.write_all(reply.as_bytes()).unwrap();
+    });
+    let output = lt(&server, TOKEN, "panel", &["api", "GET", "/tasks"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).trim_end(),
+        "Error: HTTP 503 Service Unavailable (Retry-After: 5): busy"
+    );
+}
