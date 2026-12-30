@@ -375,7 +375,7 @@ async fn without_a_usable_record_lt_fails_and_does_not_show_it() {
         .arg("list")
         .output()
         .unwrap();
-    assert!(!missing.status.success());
+    assert_eq!(missing.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("--db"));
 
     let invalid = Command::new(LT)
@@ -423,7 +423,43 @@ async fn events_and_delivered_serve_the_pi_extensions() {
         "host",
         &["delivered", &id, "2021-01-01T00:00:00Z"],
     );
-    assert!(!stale.status.success());
+    assert_eq!(stale.status.code(), Some(3));
     stdout(&lt(&server, TOKEN, "host", &["delivered", &id, &due_at]));
+    let again = lt(&server, TOKEN, "host", &["delivered", &id, &due_at]);
+    assert_eq!(again.status.code(), Some(3));
     assert!(due_tasks().is_empty());
+}
+
+#[tokio::test]
+async fn api_calls_a_route_and_stays_on_the_shared_server() {
+    let server = start_server().await;
+    let api = |args: &[&str]| lt(&server, TOKEN, "panel", &[&["api"], args].concat());
+    let body = r#"{"project":"test","title":"Panel","description":"Écran"}"#;
+    let created: serde_json::Value =
+        serde_json::from_str(&stdout(&api(&["POST", "/requests", "--data", body]))).unwrap();
+    let route = format!("/requests/{}", created["id"].as_str().unwrap());
+    stdout(&api(&["PATCH", &route, "-d", r#"{"evidence":"seen"}"#]));
+    let listed: serde_json::Value =
+        serde_json::from_str(&stdout(&api(&["GET", "/requests?project=test"]))).unwrap();
+    assert_eq!(listed[0]["evidence"], "seen");
+    assert_eq!(listed[0]["description"], "Écran");
+
+    let rejected = api(&["PATCH", "/requests/none", "-d", "{}"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).starts_with("Error: HTTP 4"));
+
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let address = trap.local_addr().unwrap();
+    for path in [
+        format!("http://{address}/x"),
+        format!("/http://{address}/x"),
+        format!("//{address}/x"),
+        format!("///{address}/x"),
+        format!("/\\\\{address}/x"),
+    ] {
+        api(&["GET", &path]);
+        let refused = trap.accept().unwrap_err().kind();
+        assert_eq!(refused, std::io::ErrorKind::WouldBlock, "{path}");
+    }
 }

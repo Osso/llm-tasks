@@ -1,11 +1,12 @@
 use llm_tasks::attachments::{NewAttachment, guess_mime_type};
 use llm_tasks::cli::{Cli, Command, DepCommand};
-use llm_tasks::db::{Database, Dependency, Event, Task, TaskUpdates, normalize_due_at};
+use llm_tasks::db::{Conflict, Database, Dependency, Event, Task, TaskUpdates, normalize_due_at};
 use llm_tasks::questions::QuestionSet;
 use llm_tasks::remote::HttpStore;
 use llm_tasks::remote_config::read_remote_config;
 use llm_tasks::server;
 use llm_tasks::store::TaskStore;
+use std::process::ExitCode;
 
 struct CommandContext<'a, S> {
     db: &'a S,
@@ -13,8 +14,25 @@ struct CommandContext<'a, S> {
     json: bool,
 }
 
+/// The state of the task does not permit the change; a repeat cannot succeed.
+const EXIT_CONFLICT: u8 = 3;
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error:?}");
+            ExitCode::from(if error.is::<Conflict>() {
+                EXIT_CONFLICT
+            } else {
+                1
+            })
+        }
+    }
+}
+
+async fn run() -> anyhow::Result<()> {
     let cli = <Cli as clap::Parser>::parse();
     if let Command::Serve {
         addr,
@@ -26,12 +44,27 @@ async fn main() -> anyhow::Result<()> {
         let db = Database::open(&cli.db_path()).await?;
         return server::serve(db, *addr, token_file, rules_file.clone(), *ui_addr).await;
     }
+    if let Command::Api { method, path, data } = &cli.command {
+        return cmd_api(&cli, method, path, data.as_deref()).await;
+    }
     if cli.uses_local_database() {
         let db = Database::open(&cli.db_path()).await?;
         dispatch(cli, &db).await
     } else {
         dispatch(cli, &HttpStore::new(&read_remote_config()?)?).await
     }
+}
+
+async fn cmd_api(cli: &Cli, method: &str, path: &str, data: Option<&str>) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !cli.uses_local_database(),
+        "lt api needs the shared server, not a local database"
+    );
+    let body = data.map(read_arg).transpose()?;
+    let store = HttpStore::new(&read_remote_config()?)?;
+    let response = store.call(method, path, &cli.actor(), body).await?;
+    std::io::Write::write_all(&mut std::io::stdout(), &response)?;
+    Ok(())
 }
 
 async fn dispatch(cli: Cli, db: &impl TaskStore) -> anyhow::Result<()> {

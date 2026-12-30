@@ -39,6 +39,50 @@ impl HttpStore {
         })
     }
 
+    /// Sends `body` as JSON to any route of the API and returns the response body.
+    pub async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        actor: &str,
+        body: Option<String>,
+    ) -> Result<Vec<u8>> {
+        let method = Method::from_bytes(method.as_bytes()).context("invalid HTTP method")?;
+        let mut request = self
+            .client
+            .request(method, self.route_url(path)?)
+            .bearer_auth(&self.token)
+            .header("X-LT-Actor", actor);
+        if let Some(body) = body {
+            request = request
+                .header("Content-Type", "application/json")
+                .body(body);
+        }
+        let response = request.send().await?;
+        let status = response.status();
+        let bytes = response.bytes().await?;
+        anyhow::ensure!(
+            status.is_success(),
+            "HTTP {}: {}",
+            status,
+            error_message(&bytes)
+        );
+        Ok(bytes.to_vec())
+    }
+
+    /// `path` comes from the caller: it must not select another server, which would get the token.
+    fn route_url(&self, path: &str) -> Result<Url> {
+        let route = path
+            .strip_prefix('/')
+            .context("the path must start with /")?;
+        let url = self.url(route)?;
+        anyhow::ensure!(
+            url.as_str().starts_with(self.base_url.as_str()),
+            "the path must stay on the shared server"
+        );
+        Ok(url)
+    }
+
     fn url(&self, path: &str) -> Result<Url> {
         self.base_url.join(path).context("invalid API path")
     }
@@ -99,10 +143,7 @@ async fn decode_response<T: DeserializeOwned>(response: Response) -> Result<T> {
     let status = response.status();
     let bytes = response.bytes().await?;
     if !status.is_success() {
-        let message = serde_json::from_slice::<serde_json::Value>(&bytes)
-            .ok()
-            .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
-            .unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
+        let message = error_message(&bytes);
         return Err(match status {
             StatusCode::NOT_FOUND => anyhow::Error::from(NotFound(message)),
             StatusCode::CONFLICT => anyhow::Error::from(Conflict(message)),
@@ -114,6 +155,13 @@ async fn decode_response<T: DeserializeOwned>(response: Response) -> Result<T> {
         return serde_json::from_value(serde_json::Value::Null).context("empty response body");
     }
     serde_json::from_slice(&bytes).context("invalid API response JSON")
+}
+
+fn error_message(body: &[u8]) -> String {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| String::from_utf8_lossy(body).into_owned())
 }
 
 fn segment(value: &str) -> String {

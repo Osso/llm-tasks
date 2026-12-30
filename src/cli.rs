@@ -239,6 +239,17 @@ pub enum Command {
         id: String,
     },
 
+    /// Call a route of the shared server's HTTP API and print the response body
+    Api {
+        /// HTTP method, e.g. GET or PATCH
+        method: String,
+        /// Route with optional query, e.g. /requests?project=wow-ui-sim
+        path: String,
+        /// JSON body, or - for stdin
+        #[arg(short, long)]
+        data: Option<String>,
+    },
+
     /// Serve the HTTP API for remote clients
     Serve {
         /// Loopback address to bind; publish it through a TLS-terminating proxy
