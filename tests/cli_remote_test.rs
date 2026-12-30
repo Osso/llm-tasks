@@ -435,8 +435,12 @@ async fn api_calls_a_route_and_stays_on_the_shared_server() {
     let server = start_server().await;
     let api = |args: &[&str]| lt(&server, TOKEN, "panel", &[&["api"], args].concat());
     let body = r#"{"project":"test","title":"Panel","description":"Écran"}"#;
-    let created: serde_json::Value =
-        serde_json::from_str(&stdout(&api(&["POST", "/requests", "--data", body]))).unwrap();
+    let output = api(&["POST", "/requests", "--status", "--data", body]);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "HTTP 201 Created\n"
+    );
+    let created: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     let route = format!("/requests/{}", created["id"].as_str().unwrap());
     stdout(&api(&["PATCH", &route, "-d", r#"{"evidence":"seen"}"#]));
     let listed: serde_json::Value =

@@ -39,14 +39,14 @@ impl HttpStore {
         })
     }
 
-    /// Sends `body` as JSON to any route of the API and returns the response body.
+    /// Sends `body` as JSON to any route of the API and returns the successful response.
     pub async fn call(
         &self,
         method: &str,
         path: &str,
         actor: &str,
         body: Option<String>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<(StatusCode, Vec<u8>)> {
         let method = Method::from_bytes(method.as_bytes()).context("invalid HTTP method")?;
         let mut request = self
             .client
@@ -72,7 +72,7 @@ impl HttpStore {
             "HTTP {status}{retry_after}: {}",
             error_message(&bytes)
         );
-        Ok(bytes.to_vec())
+        Ok((status, bytes.to_vec()))
     }
 
     /// `path` comes from the caller: it must not select another server, which would get the token.

@@ -248,6 +248,9 @@ pub enum Command {
         /// JSON body, or - for stdin
         #[arg(short, long)]
         data: Option<String>,
+        /// Also print the status of a successful response on stderr, e.g. "HTTP 201 Created"
+        #[arg(long)]
+        status: bool,
     },
 
     /// Serve the HTTP API for remote clients

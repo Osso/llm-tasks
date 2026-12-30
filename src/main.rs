@@ -44,8 +44,14 @@ async fn run() -> anyhow::Result<()> {
         let db = Database::open(&cli.db_path()).await?;
         return server::serve(db, *addr, token_file, rules_file.clone(), *ui_addr).await;
     }
-    if let Command::Api { method, path, data } = &cli.command {
-        return cmd_api(&cli, method, path, data.as_deref()).await;
+    if let Command::Api {
+        method,
+        path,
+        data,
+        status,
+    } = &cli.command
+    {
+        return cmd_api(&cli, (method, path), data.as_deref(), *status).await;
     }
     if cli.uses_local_database() {
         let db = Database::open(&cli.db_path()).await?;
@@ -55,15 +61,23 @@ async fn run() -> anyhow::Result<()> {
     }
 }
 
-async fn cmd_api(cli: &Cli, method: &str, path: &str, data: Option<&str>) -> anyhow::Result<()> {
+async fn cmd_api(
+    cli: &Cli,
+    (method, path): (&str, &str),
+    data: Option<&str>,
+    show_status: bool,
+) -> anyhow::Result<()> {
     anyhow::ensure!(
         !cli.uses_local_database(),
         "lt api needs the shared server, not a local database"
     );
     let body = data.map(read_arg).transpose()?;
     let store = HttpStore::new(&read_remote_config()?)?;
-    let response = store.call(method, path, &cli.actor(), body).await?;
+    let (status, response) = store.call(method, path, &cli.actor(), body).await?;
     std::io::Write::write_all(&mut std::io::stdout(), &response)?;
+    if show_status {
+        eprintln!("HTTP {status}");
+    }
     Ok(())
 }
 
