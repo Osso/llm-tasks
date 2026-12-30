@@ -4,6 +4,7 @@ pub mod db;
 pub mod id;
 pub mod questions;
 pub mod remote;
+pub mod remote_config;
 pub mod server;
 pub mod store;
 pub mod walkthroughs;

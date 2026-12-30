@@ -3,6 +3,7 @@ use llm_tasks::cli::{Cli, Command, DepCommand};
 use llm_tasks::db::{Database, Dependency, Event, Task, TaskUpdates, normalize_due_at};
 use llm_tasks::questions::QuestionSet;
 use llm_tasks::remote::HttpStore;
+use llm_tasks::remote_config::read_remote_config;
 use llm_tasks::server;
 use llm_tasks::store::TaskStore;
 
@@ -25,16 +26,11 @@ async fn main() -> anyhow::Result<()> {
         let db = Database::open(&cli.db_path()).await?;
         return server::serve(db, *addr, token_file, rules_file.clone(), *ui_addr).await;
     }
-    match std::env::var("LT_URL") {
-        Ok(url) => {
-            let token = std::env::var("LT_TOKEN")
-                .map_err(|_| anyhow::anyhow!("LT_URL is set but LT_TOKEN is missing"))?;
-            dispatch(cli, &HttpStore::new(&url, &token)?).await
-        }
-        Err(_) => {
-            let db = Database::open(&cli.db_path()).await?;
-            dispatch(cli, &db).await
-        }
+    if cli.uses_local_database() {
+        let db = Database::open(&cli.db_path()).await?;
+        dispatch(cli, &db).await
+    } else {
+        dispatch(cli, &HttpStore::new(&read_remote_config()?)?).await
     }
 }
 
@@ -64,6 +60,8 @@ fn is_core_command(command: &Command) -> bool {
             | Command::List { .. }
             | Command::Ready
             | Command::Due
+            | Command::Events { .. }
+            | Command::Delivered { .. }
     )
 }
 
@@ -101,6 +99,18 @@ async fn handle_core_command(
         }
         Command::Ready => print_tasks(&context.db.ready_tasks().await?, context.json)?,
         Command::Due => print_tasks(&context.db.due_tasks().await?, context.json)?,
+        Command::Events { after } => {
+            let events = context.db.events_after(after).await?;
+            print_json_or(context.json, &events, |e| {
+                format!("{} {} {}", e.id, e.task_id, event_line(e))
+            })?
+        }
+        Command::Delivered { id, due_at } => {
+            context
+                .db
+                .mark_delivered(&id, &due_at, context.actor)
+                .await?
+        }
         _ => unreachable!("core command router received a task command"),
     }
     Ok(())
@@ -413,21 +423,17 @@ async fn cmd_comment(
 }
 
 async fn cmd_history(db: &impl TaskStore, id: &str, json: bool) -> anyhow::Result<()> {
-    let events = db.get_events(id).await?;
-    if json {
-        println!("{}", serde_json::to_string_pretty(&events)?);
-    } else {
-        for e in &events {
-            println!(
-                "{} {} {} {}",
-                e.timestamp,
-                e.actor,
-                e.action,
-                event_detail(e)
-            );
-        }
-    }
-    Ok(())
+    print_json_or(json, &db.get_events(id).await?, event_line)
+}
+
+fn event_line(e: &Event) -> String {
+    format!(
+        "{} {} {} {}",
+        e.timestamp,
+        e.actor,
+        e.action,
+        event_detail(e)
+    )
 }
 
 fn print_task(task: &Task, deps: &[Dependency]) {

@@ -207,10 +207,11 @@ async fn attachments_and_questions_through_the_http_client() {
         db::{Conflict, Invalid},
         questions::{Question, QuestionOption},
         remote::HttpStore,
+        remote_config::RemoteConfig,
         store::TaskStore,
     };
     let (base, client, _dir) = start_server().await;
-    let store = HttpStore::new(&base, TOKEN).unwrap();
+    let store = HttpStore::new(&RemoteConfig::new(&base, TOKEN)).unwrap();
     let task = store
         .create_task("test", "Remote", None, 2, "agent-a")
         .await

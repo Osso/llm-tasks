@@ -78,6 +78,7 @@ pub trait TaskStore {
     ) -> impl Future<Output = Result<Comment>> + Send;
     fn get_comments(&self, task_id: &str) -> impl Future<Output = Result<Vec<Comment>>> + Send;
     fn get_events(&self, task_id: &str) -> impl Future<Output = Result<Vec<Event>>> + Send;
+    fn events_after(&self, after: i64) -> impl Future<Output = Result<Vec<Event>>> + Send;
     fn add_attachment(
         &self,
         task_id: &str,
@@ -190,6 +191,10 @@ impl TaskStore for Database {
 
     async fn get_events(&self, task_id: &str) -> Result<Vec<Event>> {
         Database::get_events(self, task_id).await
+    }
+
+    async fn events_after(&self, after: i64) -> Result<Vec<Event>> {
+        Database::events_after(self, after).await
     }
 
     async fn add_attachment(

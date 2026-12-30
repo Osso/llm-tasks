@@ -4,7 +4,8 @@ use std::path::PathBuf;
 #[derive(Parser)]
 #[command(name = "lt", about = "Persistent task store for LLM agents")]
 pub struct Cli {
-    /// Database path (default: ~/.local/share/llm-tasks/tasks.db)
+    /// Use this local database (also LT_DB) instead of the shared server.
+    /// Default path for init and serve: ~/.local/share/llm-tasks/tasks.db
     #[arg(long, global = true)]
     pub db: Option<PathBuf>,
 
@@ -21,6 +22,13 @@ pub struct Cli {
 }
 
 impl Cli {
+    /// `init`, `--db` and `LT_DB` select a local database; otherwise the shared server is used.
+    pub fn uses_local_database(&self) -> bool {
+        matches!(self.command, Command::Init)
+            || self.db.is_some()
+            || std::env::var_os("LT_DB").is_some()
+    }
+
     pub fn db_path(&self) -> PathBuf {
         if let Some(p) = &self.db {
             return p.clone();
@@ -84,6 +92,21 @@ pub enum Command {
 
     /// Show open tasks whose due time has passed and is not yet delivered
     Due,
+
+    /// Mark a due reminder as delivered
+    Delivered {
+        /// Task ID
+        id: String,
+        /// The due_at value of the delivered reminder; a changed due time is rejected
+        due_at: String,
+    },
+
+    /// Show the events of all tasks after an event ID, oldest first
+    Events {
+        /// Last event ID already seen
+        #[arg(long, default_value_t = 0)]
+        after: i64,
+    },
 
     /// Show task details
     Show {
@@ -216,7 +239,7 @@ pub enum Command {
         id: String,
     },
 
-    /// Serve the HTTP API for remote clients (LT_URL + LT_TOKEN)
+    /// Serve the HTTP API for remote clients
     Serve {
         /// Loopback address to bind; publish it through a TLS-terminating proxy
         #[arg(long, default_value = "127.0.0.1:8095")]

@@ -1,13 +1,15 @@
-//! `TaskStore` over the HTTP API in docs/specs/http-api.md (LT_URL + LT_TOKEN).
+//! `TaskStore` over the HTTP API in docs/specs/http-api.md ; settings in remote_config.rs.
 
 use anyhow::{Context, Result};
 use reqwest::{Method, Response, StatusCode, Url};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::path::Path;
 
 use crate::attachments::{Attachment, NewAttachment};
 use crate::db::{Comment, Conflict, Dependency, Event, Invalid, NotFound, Task, TaskUpdates};
 use crate::questions::{Answers, Question, QuestionSet};
+use crate::remote_config::RemoteConfig;
 use crate::store::TaskStore;
 use crate::walkthroughs::{Step, Walkthrough};
 
@@ -18,24 +20,22 @@ pub struct HttpStore {
 }
 
 impl HttpStore {
-    pub fn new(base_url: &str, token: &str) -> Result<Self> {
-        let mut base_url = Url::parse(base_url).context("invalid LT_URL")?;
+    pub fn new(config: &RemoteConfig) -> Result<Self> {
+        let mut base_url = Url::parse(&config.url).context("invalid server URL")?;
         if !matches!(base_url.scheme(), "http" | "https") || base_url.host().is_none() {
-            anyhow::bail!("LT_URL must be an absolute HTTP or HTTPS URL");
+            anyhow::bail!("the server URL must be an absolute HTTP or HTTPS URL");
         }
         if base_url.query().is_some() || base_url.fragment().is_some() {
-            anyhow::bail!("LT_URL must not contain a query or fragment");
+            anyhow::bail!("the server URL must not contain a query or fragment");
         }
         if !base_url.path().ends_with('/') {
             let path = format!("{}/", base_url.path());
             base_url.set_path(&path);
         }
         Ok(Self {
-            client: reqwest::Client::builder()
-                .build()
-                .context("cannot create the HTTPS client")?,
+            client: http_client(config.ca_file.as_deref())?,
             base_url,
-            token: token.to_owned(),
+            token: config.token.clone(),
         })
     }
 
@@ -79,6 +79,20 @@ impl HttpStore {
             .await
             .map(|_| ())
     }
+}
+
+/// Ignores the proxy variables, and with `ca_file` also `SSL_CERT_FILE`: both would let
+/// the caller read the token.
+fn http_client(ca_file: Option<&Path>) -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder().no_proxy();
+    if let Some(path) = ca_file {
+        let pem = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        builder = builder.tls_built_in_root_certs(false);
+        for certificate in reqwest::Certificate::from_pem_bundle(&pem)? {
+            builder = builder.add_root_certificate(certificate);
+        }
+    }
+    builder.build().context("cannot create the HTTPS client")
 }
 
 async fn decode_response<T: DeserializeOwned>(response: Response) -> Result<T> {
@@ -345,6 +359,10 @@ impl TaskStore for HttpStore {
     async fn get_events(&self, task_id: &str) -> Result<Vec<Event>> {
         self.fetch(&format!("tasks/{}/events", segment(task_id)))
             .await
+    }
+
+    async fn events_after(&self, after: i64) -> Result<Vec<Event>> {
+        self.fetch(&format!("events?after={after}")).await
     }
 
     async fn add_attachment(

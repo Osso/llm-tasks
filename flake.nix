@@ -14,7 +14,11 @@
         pname = "llm-tasks";
         version = "0.1.0";
         src = self;
-        cargoLock.lockFile = ./Cargo.lock;
+        cargoLock = {
+          lockFile = ./Cargo.lock;
+          # secrets-broker-client; Cargo.lock pins its revision.
+          allowBuiltinFetchGit = true;
+        };
         # CI runs the Rust test suite separately.
         doCheck = false;
       };

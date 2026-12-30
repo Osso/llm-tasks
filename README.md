@@ -7,6 +7,7 @@ different hosts share the same tasks.
 ## Local
 
 ```sh
+export LT_DB=~/.local/share/llm-tasks/tasks.db   # without it: the shared server
 export LT_PROJECT=sakuin        # every task needs a project (or pass --project)
 lt create "Fix login" -p 2      # prints the new id, e.g. lt-a1b2
 lt ready                        # unblocked, unassigned tasks
@@ -21,14 +22,23 @@ lt claim --project sakuin       # ... or from an explicit project
 lt close lt-a1b2
 ```
 
-Database: `--db`, else `LT_DB`, else `~/.local/share/llm-tasks/tasks.db`.
+Local database: `--db`, else `LT_DB`. Without them, `lt` uses the shared server; only
+`lt init` and `lt serve` default to `~/.local/share/llm-tasks/tasks.db`.
 Actor: `--actor`, else `LT_ACTOR`.
 
 ## Shared server
 
 ```sh
 lt serve --addr 127.0.0.1:8095 --token-file tokens   # one bearer token per line
-LT_URL=https://tasks.example LT_TOKEN=... lt ready    # same commands, remote store
+lt ready                                             # the shared server is the default
+```
+
+`lt` reads the address and token of the shared server from the secrets-broker record `lt`:
+
+```toml
+url = "https://tasks.localdomain"
+ca_file = "/etc/ssl/osso/nas-ca.pem"
+token = "..."
 ```
 
 Every claim needs a non-blank project (`--project` or `LT_PROJECT`); claiming a
@@ -41,8 +51,7 @@ cannot claim the same task. The CLI reports an error when no task is ready.
 
 `lt serve` speaks plain HTTP; put a TLS-terminating proxy in front of it. The API
 contract is [docs/specs/http-api.md](docs/specs/http-api.md). Production runs on
-the NAS as `https://tasks.localdomain`, reachable at home only. Its certificate comes from a
-private CA: set `SSL_CERT_FILE=/etc/ssl/osso/nas-ca.pem` for the `lt` command.
+the NAS as `https://tasks.localdomain`, reachable at home only.
 
 ## Dashboard
 
@@ -58,7 +67,8 @@ The dashboard displays HTTP(S) links and task IDs in descriptions. Attached imag
 
 ## Install
 
-Run `./install.sh` from the checkout to install `lt` into `~/.local/bin`.
+Run `../../system/secrets-broker/install-cli.sh .` to install `lt` into `/usr/local/bin`,
+owned by root: the broker gives the record only to that program.
 
 ## Service releases
 

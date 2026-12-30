@@ -1,6 +1,11 @@
-//! End to end: a real `lt serve` process and `lt` clients in LT_URL mode.
+//! End to end: a real `lt serve` process and `lt` clients that get
+//! their settings from a test broker.
 
+use std::io::{Read, Write};
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
 use std::process::{Child, Command, Output};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tempfile::TempDir;
@@ -59,10 +64,42 @@ fn spawn_server(dir: &TempDir, tokens: &std::path::Path, port: u16) -> Child {
         .unwrap()
 }
 
+#[derive(serde::Serialize)]
+enum Reply {
+    Secret(Vec<u8>),
+}
+
+/// A broker that gives `secret` to one client.
+fn serve_secret(server: &Server, secret: String) -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let socket = server.dir.path().join(format!("broker-{number}.sock"));
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut length = [0; 4];
+        stream.read_exact(&mut length).unwrap();
+        let mut request = vec![0; u32::from_le_bytes(length) as usize];
+        stream.read_exact(&mut request).unwrap();
+        let reply = Ok::<_, ()>(Reply::Secret(secret.into_bytes()));
+        let reply = rmp_serde::to_vec(&reply).unwrap();
+        let length = u32::try_from(reply.len()).unwrap();
+        stream.write_all(&length.to_le_bytes()).unwrap();
+        stream.write_all(&reply).unwrap();
+    });
+    socket
+}
+
+fn settings(server: &Server, token: &str) -> String {
+    format!("url = \"{}\"\ntoken = \"{token}\"\n", server.url)
+}
+
 fn lt(server: &Server, token: &str, actor: &str, args: &[&str]) -> Output {
     Command::new(LT)
-        .env("LT_URL", &server.url)
-        .env("LT_TOKEN", token)
+        .env(
+            "LT_BROKER_SOCKET",
+            serve_secret(server, settings(server, token)),
+        )
         .env("LT_ACTOR", actor)
         .env("LT_PROJECT", "test")
         .env_remove("LT_DB")
@@ -195,8 +232,10 @@ async fn every_claim_requires_a_project() {
     for args in [vec!["claim"], vec!["claim", id.as_str()]] {
         for env in [None, Some(""), Some("  ")] {
             let output = Command::new(LT)
-                .env("LT_URL", &server.url)
-                .env("LT_TOKEN", TOKEN)
+                .env(
+                    "LT_BROKER_SOCKET",
+                    serve_secret(&server, settings(&server, TOKEN)),
+                )
                 .env("LT_ACTOR", "worker-a")
                 .env_remove("LT_PROJECT")
                 .env_remove("LT_DB")
@@ -298,4 +337,93 @@ async fn server_error_logs_one_line_without_task_text_or_token() {
         !log.contains("Private title") && !log.contains(TOKEN),
         "{log}"
     );
+}
+
+#[tokio::test]
+async fn the_caller_cannot_choose_the_address_that_gets_the_token() {
+    let server = start_server().await;
+    let trap = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    trap.set_nonblocking(true).unwrap();
+    let trap_url = format!("http://{}", trap.local_addr().unwrap());
+
+    let output = Command::new(LT)
+        .env(
+            "LT_BROKER_SOCKET",
+            serve_secret(&server, settings(&server, TOKEN)),
+        )
+        .env("LT_URL", &trap_url)
+        .env("http_proxy", &trap_url)
+        .env("all_proxy", &trap_url)
+        .env_remove("LT_DB")
+        .arg("list")
+        .output()
+        .unwrap();
+
+    stdout(&output);
+    assert_eq!(
+        trap.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[tokio::test]
+async fn without_a_usable_record_lt_fails_and_does_not_show_it() {
+    let server = start_server().await;
+    let missing = Command::new(LT)
+        .env("LT_BROKER_SOCKET", server.dir.path().join("none.sock"))
+        .env_remove("LT_DB")
+        .arg("list")
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--db"));
+
+    let invalid = Command::new(LT)
+        .env(
+            "LT_BROKER_SOCKET",
+            serve_secret(&server, "raw-secret".into()),
+        )
+        .env_remove("LT_DB")
+        .arg("list")
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("raw-secret"));
+}
+
+#[tokio::test]
+async fn events_and_delivered_serve_the_pi_extensions() {
+    let server = start_server().await;
+    let id = create_task(&server, "Seen before");
+    let events = |after: &str| -> Vec<serde_json::Value> {
+        let args = ["--json", "events", "--after", after];
+        serde_json::from_str(&stdout(&lt(&server, TOKEN, "watcher", &args))).unwrap()
+    };
+    let last = events("0").last().unwrap()["id"].to_string();
+    stdout(&lt(&server, TOKEN, "worker-a", &["comment", &id, "news"]));
+    let new = events(&last);
+    assert_eq!(new.len(), 1);
+    assert_eq!(new[0]["action"], "commented");
+    assert_eq!(new[0]["task_id"], id.as_str());
+
+    let due = "2020-01-01T00:00:00+00:00";
+    stdout(&lt(
+        &server,
+        TOKEN,
+        "planner",
+        &["update", &id, "--due", due],
+    ));
+    let due_tasks = || -> Vec<serde_json::Value> {
+        serde_json::from_str(&stdout(&lt(&server, TOKEN, "host", &["--json", "due"]))).unwrap()
+    };
+    let due_at = due_tasks()[0]["due_at"].as_str().unwrap().to_owned();
+    let stale = lt(
+        &server,
+        TOKEN,
+        "host",
+        &["delivered", &id, "2021-01-01T00:00:00Z"],
+    );
+    assert!(!stale.status.success());
+    stdout(&lt(&server, TOKEN, "host", &["delivered", &id, &due_at]));
+    assert!(due_tasks().is_empty());
 }

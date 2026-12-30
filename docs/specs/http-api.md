@@ -1,8 +1,8 @@
 # HTTP API
 
 `lt serve` exposes the `TaskStore` operations (`src/store.rs`) over HTTP so agents on
-other hosts share one SQLite database. `lt` becomes a client of this API when `LT_URL`
-is set; every command behaves the same as in local mode.
+other hosts share one SQLite database. `lt` is a client of this API unless `--db` or
+`LT_DB` selects a local database; every command behaves the same in both modes.
 
 ## What it must do
 
@@ -28,7 +28,8 @@ is set; every command behaves the same as in local mode.
 - [x] Walkthroughs: `PUT /tasks/{id}/walkthrough` replaces the ordered steps of a task's interactive description. A step has a distinct `id`, `title`, `kind`, `question`, optional `note`, `attachment_id` and `areas`. `picture` (taken from the running product) and `drawing` (planned) need `attachment_id`, an image on the same task; `not_shown` needs a `note` that says why, and has no picture or areas. An area is a part of the picture that opens another step: `label`, `to` (step id) and `x`, `y`, `width`, `height` as fractions of the picture. Invalid steps return 400 and change nothing. `POST /tasks/{id}/walkthrough/answers` stores the user's `verdict` (`right`, or `change` with a nonblank `note`) with a copy of the step he saw; later steps do not change it. An answer equal to the newest one for the same step (step content, verdict, note) is not added again, so a client can repeat it after a lost response. The tracker does not message sessions about asks; the client does that. Events: `walkthrough` for new steps, `step_answered` with `field` = step id and `new_value` = `right: <note>` or `change: <note>`, so `lt-watch` gives the answer to the project's session.
 - [x] Attachments: `POST /tasks/{id}/attachments?name=<name>` stores the raw request body (Content-Type kept as the MIME type, default `application/octet-stream`) in tasks.db, so the database backup covers it. A file is at most 10 MiB (413 above that); the name must be non-empty and contain no `/` (400). It records an `attached` event (`new_value` = `<id> <name>`). `GET /attachments/{id}` returns the bytes with `Content-Type`, `Content-Disposition` (RFC 6266: ASCII `filename` with `_` for other characters, exact UTF-8 name in `filename*`) and the metadata as ASCII JSON in `X-LT-Attachment`. CLI: `lt attach <task> <file> [--name] [--mime]`, `lt attachments <task>`, `lt attachment <id> [-o file]`.
 - [x] Questions: `POST /tasks/{id}/questions` with `{"questions": [...]}` in Pi's `ask_questions` shape (1-4 questions with distinct texts; each has `question`, optional `header`, `options` that are empty or 2-4 distinct non-empty `{label, description?}`, and `multiSelect`). Invalid sets return 400. It records an `asked` event, so `lt-watch` wakes the orchestrator, which answers or forwards the questions to the Supervisor. `POST /questions/{id}/answer` with `{"answers": {"<question text>": "<answer>"}}` must answer every question and nothing else (400); a second answer returns 409. It records an `answered` event. CLI: `lt ask <task> <json|->`, `lt questions <task>`, `lt answer <id> <json|->`; `lt show` lists attachments and question sets.
-- [x] Client mode: `LT_URL` (base URL, no trailing slash needed) + `LT_TOKEN` (required when `LT_URL` is set). Responses 400, 404 and 409 map to `db::Invalid`, `db::NotFound` and `db::Conflict` with the server's message. Other non-2xx statuses fail with the status and the server's error message or response body. HTTPS certificates are checked against the trust store of the host, so a private CA must be installed there.
+- [x] Client mode: `lt` reads the TOML record `lt` from secrets-broker: `url` (base URL, no trailing slash needed), `token` and optional `ca_file`. There is no file or environment fallback. `lt` ignores `LT_URL`, `LT_TOKEN` and the proxy variables, because a caller that chooses the address gets the token. A broker refusal or an invalid record fails without showing the record. Responses 400, 404 and 409 map to `db::Invalid`, `db::NotFound` and `db::Conflict` with the server's message. Other non-2xx statuses fail with the status and the server's error message or response body. With `ca_file`, only that CA is trusted and `SSL_CERT_FILE` is ignored; without it, the trust store of the host applies.
+- [x] `lt events --after <id>` prints `GET /events?after=`, and `lt delivered <id> <due_at>` calls `POST /tasks/{id}/delivered`; with `--json` a program such as Pi can watch the tracker and deliver reminders without the token.
 
 ## Routes
 
@@ -99,11 +100,11 @@ The dashboard lists original requests at `/#requests`, with project and text fil
 - `tests/server_test/requests.rs`: original words, review updates, persistence, ready queue isolation, shared task attachments, invalid input and atomic link replacement.
 - `tests/server_test/walkthroughs.rs`: steps, areas, answers kept with the step the user saw, events, request flag, invalid steps and answers.
 - `tests/remote_test.rs`: `HttpStore` request shapes, including the project claim body, and error mapping against a stub server.
-- `tests/cli_remote_test.rs`: a real `lt serve` process and `lt` clients in `LT_URL` mode: round trip, single claim winner, one-command `lt claim`, required project for both claim forms, foreign-project rejection, empty claim exit status, 401, 404.
+- `tests/cli_remote_test.rs`: a real `lt serve` process and `lt` clients with a test broker: the caller cannot redirect the token by variable or proxy, missing and invalid record, `events` and `delivered`, round trip, single claim winner, one-command `lt claim`, required project for both claim forms, foreign-project rejection, empty claim exit status, 401, 404.
 
 ## Watcher
 
-`pi-extension/lt-watch.ts` is a Pi extension that polls `/events` and wakes a session only when another actor changes the tracker. It is enabled per Pi session in `~/.config/llm-tasks/watch.json`; the file header documents the format. Install it by copying it to `~/.config/pi/agent/extensions/`.
+`lt-watch`, built into Pi (`docs/specs/lt-watch.md` in pi-rust), is an extension that polls `/events` and wakes a session only when another actor changes the tracker. It is enabled per Pi session in `~/.config/llm-tasks/watch.json`.
 
 ## Out of scope
 

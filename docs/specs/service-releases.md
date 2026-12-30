@@ -17,7 +17,6 @@
 
 - `deploy.sh`: local build and managed RM operations.
 - `flake.nix` and `flake.lock`: standalone package and pinned build input.
-- `install.sh`: unchanged local CLI install command.
 
 ## Tests asserting this spec
 

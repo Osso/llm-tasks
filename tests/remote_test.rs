@@ -11,6 +11,7 @@ use axum::{
 use llm_tasks::{
     db::{Conflict, NotFound, TaskUpdates},
     remote::HttpStore,
+    remote_config::RemoteConfig,
     store::TaskStore,
 };
 use serde_json::{Value, json};
@@ -119,8 +120,8 @@ fn comment_json() -> Value {
 #[tokio::test]
 async fn task_and_comment_responses_deserialize_and_requests_follow_contract() {
     let (url, state) = spawn_test_api().await;
-    let store = HttpStore::new(&url, "secret").unwrap();
-    assert!(HttpStore::new(&format!("{url}/"), "secret").is_ok());
+    let store = HttpStore::new(&RemoteConfig::new(&url, "secret")).unwrap();
+    assert!(HttpStore::new(&RemoteConfig::new(&format!("{url}/"), "secret")).is_ok());
 
     let created = store
         .create_task("test", "Ship it", Some("details"), 3, "agent-a")
@@ -280,7 +281,7 @@ async fn task_and_comment_responses_deserialize_and_requests_follow_contract() {
 #[tokio::test]
 async fn api_errors_preserve_typed_messages_and_surface_other_statuses() {
     let (url, _) = spawn_test_api().await;
-    let store = HttpStore::new(&url, "secret").unwrap();
+    let store = HttpStore::new(&RemoteConfig::new(&url, "secret")).unwrap();
 
     let error = store.get_task("not-found").await.unwrap_err();
     assert_eq!(error.downcast_ref::<NotFound>().unwrap().0, "task absent");
@@ -297,7 +298,7 @@ async fn api_errors_preserve_typed_messages_and_surface_other_statuses() {
 #[tokio::test]
 async fn due_tasks_and_delivery_requests_follow_contract() {
     let (url, state) = spawn_test_api().await;
-    let store = HttpStore::new(&url, "secret").unwrap();
+    let store = HttpStore::new(&RemoteConfig::new(&url, "secret")).unwrap();
 
     let due = store.due_tasks().await.unwrap();
     store
