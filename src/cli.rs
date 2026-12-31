@@ -239,6 +239,12 @@ pub enum Command {
         id: String,
     },
 
+    /// Print a Markdown link that opens an item in Pi Desktop; works offline
+    Link {
+        #[command(subcommand)]
+        target: LinkTarget,
+    },
+
     /// Call a route of the shared server's HTTP API and print the response body
     Api {
         /// HTTP method, e.g. GET or PATCH
@@ -287,4 +293,55 @@ pub enum DepCommand {
         /// Task that was blocking
         blocker: String,
     },
+}
+
+#[derive(Subcommand)]
+pub enum LinkTarget {
+    /// Link to a task
+    Task {
+        /// Task ID, e.g. lt-4612
+        #[arg(value_parser = parse_task_id)]
+        id: String,
+    },
+    /// Link to an original request
+    Request {
+        /// Request ID, e.g. req-3609054924bcdaed8cef52591991a40a
+        #[arg(value_parser = parse_request_id)]
+        id: String,
+    },
+    /// Link to the walkthrough of a task
+    Walkthrough {
+        /// Task ID, e.g. lt-4612
+        #[arg(value_parser = parse_task_id)]
+        id: String,
+    },
+}
+
+impl LinkTarget {
+    pub fn markdown(&self) -> String {
+        match self {
+            Self::Task { id } => format!("[{id}](pi://task/{id})"),
+            Self::Request { id } => format!("[{id}](pi://request/{id})"),
+            Self::Walkthrough { id } => format!("[Walk Through](pi://walkthrough/{id})"),
+        }
+    }
+}
+
+fn parse_task_id(id: &str) -> Result<String, String> {
+    parse_id(id, "lt-")
+}
+
+fn parse_request_id(id: &str) -> Result<String, String> {
+    parse_id(id, "req-")
+}
+
+/// Pi Desktop takes the ID literally, so it must not need URL encoding.
+fn parse_id(id: &str, prefix: &str) -> Result<String, String> {
+    let is_literal = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    match id.strip_prefix(prefix) {
+        Some(rest) if !rest.is_empty() && rest.chars().all(is_literal) => Ok(id.to_owned()),
+        _ => Err(format!(
+            "expected {prefix} and then ASCII letters, digits, - or _"
+        )),
+    }
 }

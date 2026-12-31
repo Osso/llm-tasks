@@ -48,6 +48,10 @@ async fn run() -> anyhow::Result<()> {
         let db = Database::open(&cli.db_path()).await?;
         return server::serve(db, *addr, token_file, rules_file.clone(), *ui_addr).await;
     }
+    if let Command::Link { target } = &cli.command {
+        println!("{}", target.markdown());
+        return Ok(());
+    }
     if let Command::Api {
         method,
         path,

@@ -14,6 +14,7 @@ lt ready                        # unblocked, unassigned tasks
 lt create "Recheck advisories" --due 2026-11-15T09:00:00-06:00   # a reminder
 lt due                          # reminders past due, not yet delivered
 lt attach lt-a1b2 build.log     # file stored with the task (max 10 MiB)
+lt link task lt-a1b2            # Markdown link for Pi Desktop chat; also request, walkthrough
 lt ask lt-a1b2 '[{"question":"Which DB?","options":[{"label":"SQLite"},{"label":"Postgres"}]}]'
 lt answer 1 '{"Which DB?":"SQLite"}'   # the task is not ready until answered
 lt claim lt-a1b2 --project sakuin   # atomic by ID: exactly one claimer wins

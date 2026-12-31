@@ -533,3 +533,47 @@ async fn api_sends_a_post_once_and_marks_a_missing_answer() {
     let output = lt(&server, TOKEN, "panel", &["api", "GET", "/tasks"]);
     assert_eq!(output.status.code(), Some(4));
 }
+
+/// Runs `lt link` with no broker to read settings from.
+fn link(target: &str, id: &str) -> Output {
+    Command::new(LT)
+        .env("LT_BROKER_SOCKET", "/nonexistent/broker.sock")
+        .env_remove("LT_DB")
+        .args(["link", target, id])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn link_prints_desktop_markdown_offline() {
+    for (target, id, expected) in [
+        ("task", "lt-4612", "[lt-4612](pi://task/lt-4612)\n"),
+        ("request", "req-1234", "[req-1234](pi://request/req-1234)\n"),
+        (
+            "walkthrough",
+            "lt-4612",
+            "[Walk Through](pi://walkthrough/lt-4612)\n",
+        ),
+    ] {
+        assert_eq!(String::from_utf8_lossy(&link(target, id).stdout), expected);
+    }
+}
+
+#[test]
+fn link_refuses_ids_of_another_type_or_with_url_characters() {
+    for (target, id) in [
+        ("task", "req-1234"),
+        ("task", "4612"),
+        ("task", "lt-"),
+        ("task", "lt-4612/"),
+        ("task", "lt-4612?x"),
+        ("task", "lt-46#2"),
+        ("task", "lt-é"),
+        ("request", "lt-4612"),
+        ("walkthrough", "req-1234"),
+    ] {
+        let output = link(target, id);
+        assert_eq!(output.status.code(), Some(2), "{target} {id}");
+        assert!(output.stdout.is_empty(), "{target} {id}");
+    }
+}
