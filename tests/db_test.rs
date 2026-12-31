@@ -410,6 +410,32 @@ async fn add_dependency_validates_tasks_exist() {
 }
 
 #[tokio::test]
+async fn add_dependency_ends_when_the_data_already_has_a_cycle() {
+    let (db, dir) = temp_db().await;
+    let a = db.create_task("test", "A", None, 0, "a").await.unwrap();
+    let b = db.create_task("test", "B", None, 0, "a").await.unwrap();
+    let c = db.create_task("test", "C", None, 0, "a").await.unwrap();
+    // Versions before the check stored cycles.
+    let conn = rusqlite::Connection::open(dir.path().join("test.db")).unwrap();
+    for (task, blocker) in [(&a, &b), (&b, &a)] {
+        conn.execute(
+            "INSERT INTO dependencies (task_id, depends_on) VALUES (?1, ?2)",
+            [&task.id, &blocker.id],
+        )
+        .unwrap();
+    }
+
+    db.add_dependency(&c.id, &a.id, "blocks").await.unwrap();
+    let error = db.add_dependency(&b.id, &c.id, "relates").await;
+    assert!(error.unwrap_err().is::<Conflict>());
+
+    // The stored cycle can be removed.
+    db.remove_dependency(&a.id, &b.id).await.unwrap();
+    let error = db.add_dependency(&a.id, &b.id, "blocks").await;
+    assert!(error.unwrap_err().is::<Conflict>());
+}
+
+#[tokio::test]
 async fn remove_dependency_unblocks() {
     let (db, _dir) = temp_db().await;
     let a = db.create_task("test", "A", None, 0, "x").await.unwrap();

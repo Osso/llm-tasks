@@ -431,3 +431,64 @@ mod requests;
 
 #[path = "server_test/walkthroughs.rs"]
 mod walkthroughs;
+
+async fn add_blocker(
+    client: &reqwest::Client,
+    base: &str,
+    blocked: &Value,
+    blocker: &Value,
+) -> (u16, String) {
+    let id = blocked["id"].as_str().unwrap();
+    let response = request(
+        client,
+        reqwest::Method::POST,
+        format!("{base}/tasks/{id}/dependencies"),
+    )
+    .json(&json!({"depends_on": blocker["id"]}))
+    .send()
+    .await
+    .unwrap();
+    (response.status().as_u16(), response.text().await.unwrap())
+}
+
+#[tokio::test]
+async fn dependencies_refuse_self_duplicates_and_cycles() {
+    let (base, client, _dir) = start_server().await;
+    let a = create(&client, &base, "A").await;
+    let b = create(&client, &base, "B").await;
+    let c = create(&client, &base, "C").await;
+    let d = create(&client, &base, "D").await;
+    for (blocked, blocker, status, message) in [
+        (&a, &a, 400, "cannot block itself"),
+        (&b, &a, 204, ""),
+        (&b, &a, 409, "already blocks"),
+        (&a, &b, 409, "cycle"),
+        (&c, &b, 204, ""),
+        (&a, &c, 409, "cycle"),
+        // Two paths to the same blocker are not a cycle.
+        (&d, &b, 204, ""),
+        (&d, &c, 204, ""),
+        (&c, &a, 204, ""),
+    ] {
+        let (actual, body) = add_blocker(&client, &base, blocked, blocker).await;
+        let pair = format!(
+            "{} blocked by {}: {body}",
+            blocked["title"], blocker["title"]
+        );
+        assert_eq!(actual, status, "{pair}");
+        assert!(body.contains(message), "{pair}");
+    }
+    let id = a["id"].as_str().unwrap();
+    let stored: Vec<Value> = request(
+        &client,
+        reqwest::Method::GET,
+        format!("{base}/tasks/{id}/dependencies"),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert!(stored.is_empty(), "{stored:?}");
+}

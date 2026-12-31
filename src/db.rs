@@ -1,5 +1,5 @@
-use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, params};
+use anyhow::{Result, ensure};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
@@ -229,16 +229,33 @@ impl Database {
     ) -> Result<()> {
         self.get_task(task_id).await?;
         self.get_task(depends_on).await?;
+        ensure!(
+            task_id != depends_on,
+            Invalid(format!("{task_id} cannot block itself"))
+        );
         let conn = self.conn.clone();
         let task_id = task_id.to_string();
         let depends_on = depends_on.to_string();
         let dep_type = dep_type.to_string();
         tokio::task::spawn_blocking(move || -> Result<()> {
-            let c = conn.lock().unwrap();
-            c.execute(
-                "INSERT INTO dependencies (task_id, depends_on, dep_type) VALUES (?1, ?2, ?3)",
+            let mut c = conn.lock().unwrap();
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            ensure!(
+                !is_blocked_by(&tx, &depends_on, &task_id)?,
+                Conflict(format!(
+                    "cycle: {depends_on} is already blocked by {task_id}, directly or through other tasks"
+                ))
+            );
+            let added = tx.execute(
+                "INSERT INTO dependencies (task_id, depends_on, dep_type) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (task_id, depends_on) DO NOTHING",
                 params![&task_id, &depends_on, &dep_type],
             )?;
+            ensure!(
+                added == 1,
+                Conflict(format!("{depends_on} already blocks {task_id}"))
+            );
+            tx.commit()?;
             Ok(())
         })
         .await??;
@@ -343,6 +360,20 @@ impl Database {
         })
         .await?
     }
+}
+
+/// Whether `blocker` blocks `task_id`, directly or through other tasks.
+/// `UNION` drops tasks already visited, so this ends also when the data has a cycle.
+fn is_blocked_by(conn: &Connection, task_id: &str, blocker: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "WITH RECURSIVE blockers(id) AS (
+            SELECT depends_on FROM dependencies WHERE task_id = ?1
+            UNION
+            SELECT d.depends_on FROM dependencies d JOIN blockers b ON d.task_id = b.id
+         ) SELECT EXISTS (SELECT 1 FROM blockers WHERE id = ?2)",
+        [task_id, blocker],
+        |row| row.get(0),
+    )
 }
 
 const SCHEMA: &str = "
