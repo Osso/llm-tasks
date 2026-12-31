@@ -233,3 +233,30 @@ async fn later_words_are_added_below_the_original_words() {
         json!([record])
     );
 }
+
+#[tokio::test]
+async fn the_project_filter_lists_only_that_project() {
+    let (base, client, _dir) = start_server().await;
+    let url = format!("{base}/requests");
+    let first = api(&client, Method::POST, &url, original(), 201).await;
+    let mut body = original();
+    body["project"] = json!("other");
+    let second = api(&client, Method::POST, &url, body, 201).await;
+    for (query, expected) in [
+        ("", json!([first, second])),
+        ("?project=test", json!([first])),
+        ("?project=other", json!([second])),
+        ("?project=tes", json!([])),
+        ("?project=", json!([])),
+    ] {
+        let listed = api(
+            &client,
+            Method::GET,
+            &format!("{url}{query}"),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(listed, expected, "{query}");
+    }
+}

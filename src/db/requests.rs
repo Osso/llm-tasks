@@ -50,9 +50,15 @@ pub(crate) struct RequestPatch {
 }
 
 impl Database {
-    pub(crate) async fn list_requests(&self) -> Result<Vec<OriginalRequest>> {
+    pub(crate) async fn list_requests(
+        &self,
+        project: Option<String>,
+    ) -> Result<Vec<OriginalRequest>> {
         let conn = self.conn.clone();
-        tokio::task::spawn_blocking(move || query_requests(&conn.lock().unwrap(), None)).await?
+        tokio::task::spawn_blocking(move || {
+            query_requests(&conn.lock().unwrap(), None, project.as_deref())
+        })
+        .await?
     }
 
     pub(crate) async fn create_request(&self, body: NewRequest) -> Result<OriginalRequest> {
@@ -101,7 +107,7 @@ impl Database {
                  ON CONFLICT (request_id) DO NOTHING",
                 params![id, now_iso()],
             )?;
-            query_requests(&c, Some(&id))?
+            query_requests(&c, Some(&id), None)?
                 .pop()
                 .ok_or_else(|| NotFound(format!("request {id} not found")).into())
         })
@@ -159,7 +165,7 @@ impl Database {
             if let Some(ids) = patch.task_ids {
                 replace_links(&tx, &id, &ids)?;
             }
-            let record = query_requests(&tx, Some(&id))?
+            let record = query_requests(&tx, Some(&id), None)?
                 .pop()
                 .ok_or_else(|| anyhow::anyhow!("cannot read saved request {id}"))?;
             tx.commit()?;
@@ -187,13 +193,17 @@ fn replace_links(conn: &Connection, request_id: &str, ids: &[String]) -> Result<
     Ok(())
 }
 
-fn query_requests(conn: &Connection, id: Option<&str>) -> Result<Vec<OriginalRequest>> {
+fn query_requests(
+    conn: &Connection,
+    id: Option<&str>,
+    project: Option<&str>,
+) -> Result<Vec<OriginalRequest>> {
     let mut stmt = conn.prepare("SELECT r.id, r.project, r.title, r.description, r.fulfillment, r.evidence,
         (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks WHERE request_id = r.id),
         (SELECT json_group_array(task_id ORDER BY position) FROM request_tasks JOIN walkthroughs USING (task_id) WHERE request_id = r.id),
         (SELECT asked_at FROM walkthrough_asks WHERE request_id = r.id)
-        FROM requests r WHERE ?1 IS NULL OR r.id = ?1 ORDER BY r.rowid")?;
-    let mut rows = stmt.query([id])?;
+        FROM requests r WHERE (?1 IS NULL OR r.id = ?1) AND (?2 IS NULL OR r.project = ?2) ORDER BY r.rowid")?;
+    let mut rows = stmt.query(params![id, project])?;
     let mut records = Vec::new();
     while let Some(row) = rows.next()? {
         let links: String = row.get(6)?;

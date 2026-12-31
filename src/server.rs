@@ -313,8 +313,19 @@ async fn rules(State(state): State<AppState>) -> Response {
     }
 }
 
-async fn list_requests(State(state): State<AppState>) -> Response {
-    result_response(state.db.list_requests().await, StatusCode::OK)
+#[derive(Deserialize)]
+struct RequestFilters {
+    project: Option<String>,
+}
+
+async fn list_requests(
+    State(state): State<AppState>,
+    Query(filters): Query<RequestFilters>,
+) -> Response {
+    result_response(
+        state.db.list_requests(filters.project).await,
+        StatusCode::OK,
+    )
 }
 
 async fn create_request(State(state): State<AppState>, Json(body): Json<NewRequest>) -> Response {
