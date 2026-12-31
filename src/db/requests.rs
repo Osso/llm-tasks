@@ -36,6 +36,9 @@ fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Optio
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RequestPatch {
+    /// The session's own summary, so it can be corrected; the user's words cannot.
+    #[serde(default, deserialize_with = "present")]
+    title: Option<String>,
     #[serde(default, deserialize_with = "present")]
     project: Option<String>,
     #[serde(default, deserialize_with = "present")]
@@ -63,10 +66,7 @@ impl Database {
 
     pub(crate) async fn create_request(&self, body: NewRequest) -> Result<OriginalRequest> {
         validate_project(&body.project)?;
-        ensure!(
-            !body.title.trim().is_empty(),
-            Invalid("title is required".into())
-        );
+        validate_title(&body.title)?;
         ensure!(
             !body.description.trim().is_empty(),
             Invalid("description is required".into())
@@ -86,7 +86,8 @@ impl Database {
         patch: RequestPatch,
     ) -> Result<OriginalRequest> {
         ensure!(
-            patch.project.is_some()
+            patch.title.is_some()
+                || patch.project.is_some()
                 || patch.fulfillment.is_some()
                 || patch.evidence.is_some()
                 || patch.task_ids.is_some()
@@ -120,6 +121,9 @@ impl Database {
         original: Option<(String, String, String)>,
         patch: RequestPatch,
     ) -> Result<OriginalRequest> {
+        if let Some(title) = &patch.title {
+            validate_title(title)?;
+        }
         if let Some(project) = &patch.project {
             validate_project(project)?;
         }
@@ -152,13 +156,15 @@ impl Database {
             let changed = tx.execute(
                 "UPDATE requests SET fulfillment = COALESCE(?2, fulfillment),
                  evidence = COALESCE(?3, evidence), project = COALESCE(?4, project),
-                 description = description || COALESCE(char(10, 10) || ?5, '') WHERE id = ?1",
+                 description = description || COALESCE(char(10, 10) || ?5, ''),
+                 title = COALESCE(?6, title) WHERE id = ?1",
                 params![
                     id,
                     patch.fulfillment,
                     patch.evidence,
                     patch.project,
-                    patch.add_words
+                    patch.add_words,
+                    patch.title
                 ],
             )?;
             ensure!(changed == 1, NotFound(format!("request {id} not found")));
@@ -173,6 +179,14 @@ impl Database {
         })
         .await?
     }
+}
+
+fn validate_title(title: &str) -> Result<()> {
+    ensure!(
+        !title.trim().is_empty(),
+        Invalid("title is required".into())
+    );
+    Ok(())
 }
 
 fn replace_links(conn: &Connection, request_id: &str, ids: &[String]) -> Result<()> {

@@ -203,6 +203,7 @@ async fn reject_invalid_requests_and_immutable_edits() {
         json!({"fulfillment":"done"}),
         json!({"project":"Bad Project"}),
         json!({"add_words":" "}),
+        json!({"title":" "}),
     ] {
         api(&client, Method::PATCH, &item, patch, 400).await;
     }
@@ -227,6 +228,21 @@ async fn later_words_are_added_below_the_original_words() {
     let item = format!("{url}/{}", record["id"].as_str().unwrap());
     record["description"] = json!("  Keep my words.\nExactly!  \n\n2026-12-29: also as PDF");
     let patch = json!({"add_words":"2026-12-29: also as PDF"});
+    assert_eq!(api(&client, Method::PATCH, &item, patch, 200).await, record);
+    assert_eq!(
+        api(&client, Method::GET, &url, Value::Null, 200).await,
+        json!([record])
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_title_can_be_corrected() {
+    let (base, client, _dir) = start_server().await;
+    let url = format!("{base}/requests");
+    let mut record = api(&client, Method::POST, &url, original(), 201).await;
+    let item = format!("{url}/{}", record["id"].as_str().unwrap());
+    record["title"] = json!("Correct title");
+    let patch = json!({"title":"Correct title"});
     assert_eq!(api(&client, Method::PATCH, &item, patch, 200).await, record);
     assert_eq!(
         api(&client, Method::GET, &url, Value::Null, 200).await,
