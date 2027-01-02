@@ -203,7 +203,7 @@ pub enum Command {
     Walkthrough {
         /// Task ID
         id: String,
-        /// JSON array of steps, or - for stdin. Attach the pictures first:
+        /// JSON array of steps, or - for stdin. Attach the pictures or videos (MP4, WebM) first:
         /// [{"id","title","kind":"picture|drawing|not_shown","question","note"?,"attachment_id"?,
         /// "areas"?:[{"label","x","y","width","height","to"}]}]; areas in fractions of the picture
         #[arg(long)]

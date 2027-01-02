@@ -43,7 +43,7 @@ pub struct Step {
     pub note: String,
     /// What the user is asked about this step.
     pub question: String,
-    /// An image attached to the same task; absent only for `not_shown`.
+    /// An image or video (MP4, WebM) attached to the same task; absent only for `not_shown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachment_id: Option<i64>,
     #[serde(default)]
@@ -150,12 +150,15 @@ fn validate_steps(steps: &[Step]) -> Result<()> {
 
 fn validate_pictures(conn: &Connection, task_id: &str, steps: &[Step]) -> Result<()> {
     let mut find = conn.prepare(
-        "SELECT 1 FROM task_attachments WHERE id = ?1 AND task_id = ?2 AND mime_type LIKE 'image/%'",
+        "SELECT 1 FROM task_attachments WHERE id = ?1 AND task_id = ?2
+         AND (mime_type LIKE 'image/%' OR mime_type IN ('video/mp4', 'video/webm'))",
     )?;
     for id in steps.iter().filter_map(|step| step.attachment_id) {
         ensure!(
             find.exists(params![id, task_id])?,
-            invalid(format!("attachment {id} is not an image on task {task_id}"))
+            invalid(format!(
+                "attachment {id} is not an image, MP4 or WebM video on task {task_id}"
+            ))
         );
     }
     Ok(())

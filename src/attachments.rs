@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::{Database, Invalid, NotFound, now_iso, record_event};
 
-pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
 
 /// Attachment metadata; the bytes are fetched separately.
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
@@ -72,6 +72,8 @@ pub fn guess_mime_type(name: &str) -> &'static str {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
+        Some("mp4") => "video/mp4",
+        Some("webm") => "video/webm",
         Some("zip") => "application/zip",
         _ => "application/octet-stream",
     }

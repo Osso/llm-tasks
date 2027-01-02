@@ -129,6 +129,21 @@ async fn repeated_ask_for_a_walkthrough_keeps_the_first_time() {
 }
 
 #[tokio::test]
+async fn a_step_shows_an_mp4_or_webm_video() {
+    let (base, client, _dir) = start_server().await;
+    let task = create(&client, &base, "Companion paths").await;
+    let id = task["id"].as_str().unwrap();
+    let url = format!("{base}/tasks/{id}/walkthrough");
+    for (name, mime) in [("run.mp4", "video/mp4"), ("run.webm", "video/webm")] {
+        let shown = steps(&attach(&client, &base, id, name, mime).await);
+        let saved = api(&client, Method::PUT, &url, shown.clone(), 200).await;
+        assert_eq!(saved["steps"], shown);
+    }
+    let unplayable = steps(&attach(&client, &base, id, "run.avi", "video/x-msvideo").await);
+    api(&client, Method::PUT, &url, unplayable, 400).await;
+}
+
+#[tokio::test]
 async fn reject_walkthroughs_and_answers_that_cannot_be_shown() {
     let (base, client, _dir) = start_server().await;
     let task = create(&client, &base, "Game mode").await;
