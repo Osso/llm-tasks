@@ -84,7 +84,7 @@ Request bodies are JSON except for attachment uploads. Store errors are `{"error
 | `db::NotFound` | 404 |
 | `db::Conflict` | 409 |
 | `db::Invalid` (missing or invalid project, bad due time, question set, answers, attachment name or size) | 400 |
-| request body over 10 MiB | 413 |
+| attachment body over 50 MiB | 413 |
 | missing, null, empty or blank `project` in `/tasks/claim` or `/tasks/{id}/claim` | 400 |
 | task does not belong to the claimed project | 400 |
 | malformed JSON | 400 (axum default rejection) |

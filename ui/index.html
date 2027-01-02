@@ -747,14 +747,14 @@ function renderFiles(files) {
   const picker = h("input", { type: "file", hidden: true, onchange: (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (file.size > 10 * 1024 * 1024) { toast(`${file.name} is over the 10 MiB limit.`, true); return; }
+    if (file.size > 50 * 1024 * 1024) { toast(`${file.name} is over the 50 MiB limit.`, true); return; }
     act("Upload", () => api("POST", `/tasks/${encodeURIComponent(state.selected)}/attachments?name=${encodeURIComponent(file.name)}`, undefined, { body: file, type: file.type || "application/octet-stream" }));
   } });
   return h("section", null, h("h2", null, "Attachments", h("span", { class: "num" }, files.length)),
     files.length ? h("ul", { class: "files" }, files.map((file) => h("li", null,
       h("a", { href: `/attachments/${file.id}`, download: file.name }, file.name),
       h("span", { class: "meta num" }, `${bytes(file.size)} · ${file.actor} · `, timeEl(file.created_at))))) : null,
-    h("div", { class: "inline-actions" }, picker, h("button", { class: "btn", onclick: () => picker.click() }, "Attach file"), h("span", { class: "muted" }, "Max 10 MiB")));
+    h("div", { class: "inline-actions" }, picker, h("button", { class: "btn", onclick: () => picker.click() }, "Attach file"), h("span", { class: "muted" }, "Max 50 MiB")));
 }
 function describeEvent(event) {
   const field = event.field ? h("b", null, event.field) : null;
