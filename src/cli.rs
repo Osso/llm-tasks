@@ -170,7 +170,7 @@ pub enum Command {
         content: String,
     },
 
-    /// Attach a file (max 10 MiB) to a task
+    /// Attach a file (max 50 MiB) to a task
     Attach {
         /// Task ID
         id: String,
